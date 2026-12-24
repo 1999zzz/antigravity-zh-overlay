@@ -17,7 +17,8 @@
 
 ## 一、下载与安装（支持无缝覆盖升级）
 
-前往本仓库 **[Releases 页面](https://github.com/1999zzz/antigravity-zh-overlay/releases)** 下载最新 `AntigravityZhOverlay-v1.1.0.apk` 并直接安装即可。
+- **手机一键直链下载（v1.1.0，69 KB）**：[AntigravityZhOverlay-v1.1.0.apk](https://github.com/1999zzz/antigravity-zh-overlay/raw/main/releases/AntigravityZhOverlay-v1.1.0.apk)
+- **Releases 版本说明页面**：[GitHub Releases](https://github.com/1999zzz/antigravity-zh-overlay/releases)
 
 - 沿用与 v1.0.0 相同的本地签名证书：**直接覆盖安装即可升级，无需卸载旧版，无需重新解锁受限设置**。
 - 无需卸载或改动 Google Play 原版 Google Antigravity。
