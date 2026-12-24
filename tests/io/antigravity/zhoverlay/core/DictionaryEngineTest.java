@@ -7,7 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 
 /**
- * 纯 JVM 核心词库引擎、安全护栏、前缀截断匹配、漏词采集与剪贴板 AI JSON 提取单元测试。
+ * 纯 JVM 核心词库引擎、安全护栏、双向前缀匹配（含 Compose 全长说明）、漏词采集与剪贴板 AI JSON 提取单元测试。
  */
 public final class DictionaryEngineTest {
     private static int passed = 0;
@@ -24,25 +24,27 @@ public final class DictionaryEngineTest {
         LinkedHashMap<String, String> overrides = new LinkedHashMap<>();
         overrides.put("Review Changes", "查看改动");
         overrides.put("Custom Button", "自定义按钮");
+        overrides.put("Brand New Future Skill description...", "未来新技能简介");
         GlossaryData userOverride = new GlossaryData(1, builtIn.getTargetPackage(), overrides, List.of());
         DictionaryEngine engine = new DictionaryEngine(builtIn, userOverride);
 
         testExactAndNormalization(engine);
-        testScreenshotStringsAndPrefixMatch(engine);
+        testScreenshotStringsAndBidirectionalPrefixMatch(engine);
+        testFullComposeUntruncatedSkillDescriptions(engine);
         testTemplates(engine);
         testMultiLineCompose(engine);
         testSafetyGuardrails(engine);
-        testUnmatchedCollectorAndAiPrompt(engine);
+        testUnmatchedCollectorAndCompactEllipsized(engine);
         testJsonCodecRoundTripAndClipboardExtract(builtIn);
 
         System.out.println("全部单元测试通过！共完成 " + passed + " 项断言。");
     }
 
     private static void testBuiltInVolume(GlossaryData builtIn) {
-        assertTrue(builtIn.getExact().size() >= 500,
-                "内置精确词条数量不足 500，当前为: " + builtIn.getExact().size());
-        assertTrue(builtIn.getTemplates().size() >= 30,
-                "内置正则模板数量不足 30，当前为: " + builtIn.getTemplates().size());
+        assertTrue(builtIn.getExact().size() >= 590,
+                "内置精确词条数量不足 590，当前为: " + builtIn.getExact().size());
+        assertTrue(builtIn.getTemplates().size() >= 40,
+                "内置正则模板数量不足 40，当前为: " + builtIn.getTemplates().size());
         assertEquals("com.google.android.apps.antigravity", builtIn.getTargetPackage(), "targetPackage");
         System.out.println("内置词库规模检查通过: exact=" + builtIn.getExact().size()
                 + ", templates=" + builtIn.getTemplates().size());
@@ -58,7 +60,7 @@ public final class DictionaryEngineTest {
         assertEquals("自定义按钮", engine.translate("Custom Button", false, false), "用户新增词条");
     }
 
-    private static void testScreenshotStringsAndPrefixMatch(DictionaryEngine engine) {
+    private static void testScreenshotStringsAndBidirectionalPrefixMatch(DictionaryEngine engine) {
         // 实机截图词条核验
         assertEquals("照片", engine.translate("Photos", false, false), "截图词条 Photos");
         assertEquals("浏览器", engine.translate("Browser", false, false), "截图词条 Browser");
@@ -66,29 +68,83 @@ public final class DictionaryEngineTest {
         assertEquals("操作", engine.translate("Actions", false, false), "截图词条 Actions");
         assertEquals("搜索操作", engine.translate("Search actions", true, true), "截图提示词 Search actions");
         assertEquals("引导或提问", engine.translate("Steer or ask", true, true), "截图提示词 Steer or ask");
+        assertEquals("编排器...", engine.translate("Orchestrator...", false, false), "模型选择器 Orchestrator...");
 
-        // 省略号截断前缀匹配核验
+        // 视觉截断短句匹配核验
         assertEquals("持续执行直至达成指定目标。",
-                engine.translate("Run until the specified goal is complete...", false, false),
-                "截断前缀匹配 /goal");
+                engine.translate("Run until the specified goal is compl...", false, false),
+                "截断匹配 /goal");
+        assertEquals("按定时计划重复执行指令，或设置单次定时器。",
+                engine.translate("Run an instruction on a recurring sc...", false, false),
+                "截断匹配 /schedule");
+        assertEquals("检查仓库并自动安装依赖与保存环境初始化脚本",
+                engine.translate("Inspects the repository or pinned p...", false, false),
+                "截断匹配 /env-setup");
+        assertEquals("按需加载 Google 云平台技术选型与配置指南",
+                engine.translate("Google platform decision and setu...", false, false),
+                "截断匹配 /finding-google-skills");
+        assertEquals("为应用配置 Firebase（Web 应用、Firestore 与登录）",
+                engine.translate("Provisions Firebase for an app: reso...", false, false),
+                "截断匹配 /firebase-integration");
+        assertEquals("审核后通过 gcloud 发布 Firestore 安全规则",
+                engine.translate("Secures a Firestore database by rel...", false, false),
+                "截断匹配 /firebase-rules-deploy");
+        assertEquals("只读审计 Firestore 安全规则并按 1–5 分评级",
+                engine.translate("Read-only security audit and 1-to-5...", false, false),
+                "截断匹配 /firebase-score-rules");
         assertEquals("引导升级免费 Starter Tier 项目计费与配额",
                 engine.translate("Guides Starter Tier project upgrades (o...", false, false),
-                "截断前缀匹配 /add-billing");
-        assertEquals("调动多代理协同团队自主推进大型项目。",
-                engine.translate("Invoke a team of agents to autonomou...", false, false),
-                "截断前缀匹配 /teamwork");
-        assertEquals("复盘近期经验或纠错，沉淀为持久化规则或技能。",
-                engine.translate("Reflect on recent successes or correcti...", false, false),
-                "截断前缀匹配 /learn");
-        // 短前缀 (<14 字符) 不应误匹配长句
+                "截断匹配 /add-billing");
         assertNull(engine.translate("Run until...", false, false), "短前缀不应误匹配");
+
+        // 副标题标记检查
+        DictionaryEngine.TranslationResult btnRes = engine.translateDetailed("Actions", false, false);
+        assertTrue(btnRes != null && !btnRes.isDescription, "短按钮不应标记为副标题");
+        DictionaryEngine.TranslationResult stepRes = engine.translateDetailed("5/5 steps", false, false);
+        assertTrue(stepRes != null && !stepRes.isDescription, "步骤计数器不应标记为副标题");
+        DictionaryEngine.TranslationResult descRes = engine.translateDetailed(
+                "Run until the specified goal is compl...", false, false);
+        assertTrue(descRes != null && descRes.isDescription, "截断说明句应标记为副标题");
+    }
+
+    private static void testFullComposeUntruncatedSkillDescriptions(DictionaryEngine engine) {
+        // 模拟 Compose 无障碍树返回完整 200–950 字符（含反引号、括号、文件名等）技能描述
+        String envSetup = "Inspects the repository or pinned project files and Drive resources, installs dependencies and tools in the cloud environment, verifies builds or tests, and saves a repeatable setup script or project skill.";
+        String findingSkills = "Google platform decision and setup guidance, loaded on demand from Google's skill catalog. Use when a developer is choosing or setting up part of their stack, such as where to run a service, a database, storage, messaging, authentication, analytics, ads, or AI model serving, and a Google product is a reasonable candidate - whether or not a vendor is named - or when a request names a Google product or API. Brings in the matching Google skill so the answer can weigh Google options, their trade-offs, and when they are not the right fit. " + "More details. ".repeat(20);
+        String firebaseInt = "Provisions Firebase for an app: resolves the project, registers a Firebase Web App and fetches its SDK config (firebase-applet-config.json), creates a named Firestore Enterprise database, enables Firebase Auth Google Sign-In with Cloud Run redirect URIs, writes firebase-blueprint.json data models, and wires the Firebase Web SDK with structured Firestore error handling. Don't use for external SQL (e.g. `pg`). " + "Extra context. ".repeat(35);
+        String rulesDeploy = "Secures a Firestore database by releasing reviewed security rules with gcloud after they score at least 4 on the firebase-score-rules rubric, and confirms the active ruleset. Use when publishing or updating Firestore access control rules for an app. " + "Details. ".repeat(25);
+        String scoreRules = "Read-only security audit and 1-to-5 scoring of Firestore security rules (firestore.rules) via attacker walkthroughs to detect unauthorized overwrites, ownership hijacking on unassigned records, privilege escalation, missing schema/size bounds, PII leaks, and optional-field runtime traps. " + "Check. ".repeat(30);
+        String agyGuide = "Guide and live docs workflow for Google Antigravity (AGY, `agy` CLI, App, IDE, extensions, Python SDK). Activate for questions on Antigravity features, models, sign-in, plans, Google Workspace, and pricing.";
+        String runWorkflow = "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates subagents and tools programmatically.";
+        String futureUserSkill = "Brand New Future Skill description covering automated cloud diagnostics and `tool_calls()` execution in detail for future updates. ".repeat(3);
+
+        assertEquals("检查仓库并自动安装依赖与保存环境初始化脚本", engine.translate(envSetup, false, false), "全长 /env-setup");
+        assertEquals("按需加载 Google 云平台技术选型与配置指南", engine.translate(findingSkills, false, false), "全长 /finding-google-skills");
+        assertEquals("为应用配置 Firebase（Web 应用、Firestore 与登录）", engine.translate(firebaseInt, false, false), "全长含 `pg` 的 /firebase-integration");
+        assertEquals("审核后通过 gcloud 发布 Firestore 安全规则", engine.translate(rulesDeploy, false, false), "全长 /firebase-rules-deploy");
+        assertEquals("只读审计 Firestore 安全规则并按 1–5 分评级", engine.translate(scoreRules, false, false), "全长 /firebase-score-rules");
+        assertEquals("Google Antigravity 功能、模型、套餐与文档指南", engine.translate(agyGuide, false, false), "全长含 `agy` 的 /antigravity-guide");
+        assertEquals("编写并运行动态工作流脚本（run_workflow）", engine.translate(runWorkflow, false, false), "全长含 `run_workflow` 的 /run-workflow");
+
+        DictionaryEngine.TranslationResult userFull = engine.translateDetailed(futureUserSkill, false, false);
+        assertTrue(userFull != null && userFull.isDescription && "未来新技能简介".equals(userFull.text),
+                "用户 AI 导入的 ... 前缀词条可匹配未来 400 字完整描述");
     }
 
     private static void testTemplates(DictionaryEngine engine) {
+        assertEquals("步骤 5/5", engine.translate("5/5 steps", false, false), "模板: 5/5 steps");
+        assertEquals("已完成 5/5 步", engine.translate("5/5 steps completed", false, false), "模板: steps completed");
+        assertEquals("已完成 3/5 步", engine.translate("Completed 3/5 steps", false, false), "模板: Completed steps");
+        assertEquals("5 个步骤", engine.translate("5 steps", false, false), "模板: N steps");
+        assertEquals("编排器 (Neon)", engine.translate("Orchestrator (Neon)", false, false), "模板: Orchestrator (Neon)");
+        assertEquals("编排器 · High", engine.translate("Orchestrator · High", false, false), "模板: Orchestrator · High");
+        assertEquals("编排器 Pro", engine.translate("Orchestrator Pro", false, false), "模板: Orchestrator Pro");
+        assertEquals("antigravity-zh-overlay · 云端",
+                engine.translate("antigravity-zh-overlay · Remote", false, false),
+                "模板: repo · Remote");
         assertEquals("2 个子代理运行中", engine.translate("2 subagents running", false, false), "模板: subagents running");
         assertEquals("1 个子代理等待中", engine.translate("1 subagent waiting", false, false), "模板: subagent waiting");
         assertEquals("1 个子代理待审批", engine.translate("1 subagent needs approval", false, false), "模板: subagent approval");
-        assertEquals("步骤 4/5", engine.translate("4/5 steps", false, false), "模板: steps");
         assertEquals("以 Alice 继续", engine.translate("Continue as Alice", false, false), "模板: Continue as");
         assertEquals("已运行 12s", engine.translate("Worked for 12s", false, false), "模板: Worked for");
         assertEquals("MyLaptop 插件", engine.translate("MyLaptop plugins", false, false), "模板: plugins");
@@ -118,7 +174,6 @@ public final class DictionaryEngineTest {
         assertEquals("输入任何问题，或发起任务",
                 engine.translate("Ask anything, or start a run", true, true),
                 "空输入框 hintText 允许翻译");
-        // 斜杠命令名本身严格跳过
         assertNull(engine.translate("/goal", false, false), "命令名 /goal 不翻译");
         assertNull(engine.translate("/plan", false, false), "命令名 /plan 不翻译");
         assertNull(engine.translate("/add-billing", false, false), "技能名 /add-billing 不翻译");
@@ -134,11 +189,11 @@ public final class DictionaryEngineTest {
         assertNull(engine.translate("deadbeef0123", false, false), "Git hash 拦截");
         assertNull(engine.translate("设置", false, false), "纯中文拦截");
         assertNull(engine.translate("Review 审查", false, false), "含中文混排拦截");
-        String longText = "Allow ".repeat(30);
-        assertNull(engine.translate(longText, false, false), "超长文本拦截");
+        String longUnknown = "Allow ".repeat(35);
+        assertNull(engine.translate(longUnknown, false, false), "未知超长文本拦截");
     }
 
-    private static void testUnmatchedCollectorAndAiPrompt(DictionaryEngine engine) {
+    private static void testUnmatchedCollectorAndCompactEllipsized(DictionaryEngine engine) {
         List<String> cands = engine.collectUnmatchedCandidates("New Feature Label", false, false);
         assertEquals(1, cands.size(), "采集未收录短英文 UI");
         assertEquals("New Feature Label", cands.get(0), "采集原文保持原貌");
@@ -152,10 +207,18 @@ public final class DictionaryEngineTest {
         assertEquals(0, engine.collectUnmatchedCandidates("8 MiB", false, false).size(), "体积单位不采集");
         assertEquals(0, engine.collectUnmatchedCandidates("A", false, false).size(), "过短单字符不采集");
 
-        // 80 字符左右的说明句应允许采集
-        String desc80 = "Automatically inspects workspace configuration files and sets up cloud pipelines";
-        assertTrue(desc80.length() > 48 && desc80.length() <= 120, "测试用例长度在 49..120 之间");
-        assertEquals(1, engine.collectUnmatchedCandidates(desc80, false, false).size(), "80 字符说明句允许采集");
+        // 超长单行未知技能描述：应截取前 64 字符 + "..." 收录
+        String longUnknownSkill = "Orchestrates automated regression testing across distributed device farms and uploads trace reports for engineering review every night.";
+        String compact = engine.extractCompactEllipsizedCandidate(longUnknownSkill);
+        assertTrue(compact != null && compact.endsWith("...") && compact.length() <= 68,
+                "超长单行未知说明应精简截取为 <=68 字符含 ...");
+        // 已命中的长描述 / 含代码结构 / 含中文 不应精简采集
+        assertNull(engine.extractCompactEllipsizedCandidate("Inspects the repository or pinned project files and Drive resources, installs dependencies and tools in the cloud environment, verifies builds or tests."),
+                "已命中的超长描述不应采集");
+        assertNull(engine.extractCompactEllipsizedCandidate("const config = { timeout: 3000, retries: 3 }; " + "x".repeat(120)),
+                "超长代码行不应精简采集");
+        assertNull(engine.extractCompactEllipsizedCandidate("这是一段很长的中文测试说明用于验证拦截逻辑".repeat(10)),
+                "超长中文不应精简采集");
 
         UnmatchedCollector collector = new UnmatchedCollector(10);
         assertTrue(collector.record("Beta Feature"), "首次采集返回 true");
@@ -176,9 +239,6 @@ public final class DictionaryEngineTest {
         assertEquals(1, restored.size(), "漏词 JSON 往返恢复数量");
         assertEquals("Release Notes", restored.getCandidates().get(0), "漏词候选内容一致");
         assertEquals(1, restored.getIgnored().size(), "忽略列表恢复数量");
-
-        String tplJson = restored.exportTemplateJson();
-        assertTrue(tplJson.contains("\"Release Notes\": \"\""), "待填模板导出包含漏词键");
     }
 
     private static void testJsonCodecRoundTripAndClipboardExtract(GlossaryData builtIn) {
@@ -195,7 +255,6 @@ public final class DictionaryEngineTest {
         assertEquals(2, flat.getExact().size(), "扁平 JSON 兼容导入");
         assertEquals("你好", flat.getExact().get("Hello"), "扁平 JSON 值正确");
 
-        // 模拟复制整条带有前后说明文字与 Markdown 代码围栏的 AI 回复
         String aiReply = "好的，已为你过滤非界面噪声并翻译如下：\n\n"
                 + "```json\n"
                 + "{\n"

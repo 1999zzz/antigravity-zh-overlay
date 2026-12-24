@@ -208,7 +208,7 @@ public final class MainActivity extends Activity {
         header.setLayoutParams(lp);
 
         TextView title = new TextView(this);
-        title.setText("反重力汉化助手 v1.1");
+        title.setText("反重力汉化助手 v1.2");
         title.setTextColor(colorTextPrimary);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         title.setTypeface(Typeface.DEFAULT_BOLD);

@@ -2,25 +2,25 @@
 
 专为 **Android 14+ 未 Root 手机** 打造的 Google Antigravity 原生 App（`com.google.android.apps.antigravity`）**无侵入离线汉化插件**，并附带覆盖云端 **Remote Agents** 与电脑端 **Remote Control** 的全局简体中文 AI 输出规则包。
 
-## 核心特点（v1.1.0）
+## 核心特点（v1.2.0）
 
 - **不修改官方 APK 本体**：完整保留 Google Play 原版签名、Google 账号 OAuth 登录、FCM 推送与商店自动更新。
 - **零网络权限（100% 物理离线）**：绝不声明 `INTERNET`、`ACCESS_NETWORK_STATE`、`SYSTEM_ALERT_WINDOW`、存储或截屏权限；仅使用 1 项可选的纯本地 `POST_NOTIFICATIONS` 权限用于在通知栏展示静音快捷开关卡片。
 - **免切回 App 快捷控制**：
   - **左侧通知栏静音常驻卡片**：内置「暂停/恢复开启」「切对照/切贴片」「开采集/关采集」三个独立按钮，点一下直接生效。
   - **右侧控制中心快捷磁贴**：二态一键切换「开启 ↔ 已暂停」，主界面支持一键弹出系统添加对话框。
-- **无缝原生贴片（告别露字重影）**：100% 纯不透明背景、去掉灰框、略微加宽盖死原英文边缘并统一左对齐；修复 Compose 透明全屏蒙层误遮挡底层 `Remote` / `6/6 steps` / `Steer or ask` 的问题。
-- **580+ 精准内置词库 + 截断前缀匹配**：覆盖高频菜单、内置斜杠命令与已安装技能简介；支持 Android 按屏宽截断的 `...` 说明句自动前缀匹配，并跳过 `/plan`、`/goal` 等命令名本身与代码区。
-- **2 步剪贴板 AI 批量补词闭环**：不需要懂英文手写译文——一键复制 AI 翻译指令发给 Antigravity，复制回复后回助手一键自动剥离 Markdown 代码块并预览合并入库。
+- **无缝原生贴片 + 副标题层次配色**：100% 纯不透明背景、去掉灰框、四周略扩盖死原英文边缘并统一左对齐；命令/技能副标题采用柔和深灰/浅灰字色还原 Material 3 层级。
+- **592 条精准内置词库 + 43 条模板 + 双向前缀匹配**：无论 Jetpack Compose 在无障碍树中传回 200–980 字符的完整技能原文还是 `...` 截断句都能秒中，并放宽扫描上限至 `1800` 可见节点确保底部 `5/5 steps` 与 `Orchestrator ...` 完整汉化。
+- **2 步剪贴板 AI 批量补词闭环**：不需要懂英文手写译文——遇到超长未收录单行说明会自动截取前 64 字加 `...` 收录，一键复制 AI 翻译指令发给 Antigravity，复制回复后回助手一键自动剥离 Markdown 代码块并预览合并入库。
 
 ---
 
 ## 一、下载与安装（支持无缝覆盖升级）
 
-- **手机一键直链下载（v1.1.0，69 KB）**：[AntigravityZhOverlay-v1.1.0.apk](https://github.com/1999zzz/antigravity-zh-overlay/raw/main/releases/AntigravityZhOverlay-v1.1.0.apk)
+- **手机一键直链下载（v1.2.0，69 KB）**：[AntigravityZhOverlay-v1.2.0.apk](https://github.com/1999zzz/antigravity-zh-overlay/raw/main/releases/AntigravityZhOverlay-v1.2.0.apk)
 - **Releases 版本说明页面**：[GitHub Releases](https://github.com/1999zzz/antigravity-zh-overlay/releases)
 
-- 沿用与 v1.0.0 相同的本地签名证书：**直接覆盖安装即可升级，无需卸载旧版，无需重新解锁受限设置**。
+- 沿用与 v1.0.0 / v1.1.0 相同的本地签名证书：**直接覆盖安装即可升级，无需卸载旧版，无需重新解锁受限设置**。
 - 无需卸载或改动 Google Play 原版 Google Antigravity。
 
 ---

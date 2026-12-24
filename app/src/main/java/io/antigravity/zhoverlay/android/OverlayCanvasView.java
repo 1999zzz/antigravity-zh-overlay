@@ -27,13 +27,21 @@ public final class OverlayCanvasView extends View {
         public final String enText;
         public final boolean isMultiLine;
         public final boolean isHint;
+        public final boolean isSubtitle;
 
-        public OverlayItem(Rect bounds, String zhText, String enText, boolean isMultiLine, boolean isHint) {
+        public OverlayItem(
+                Rect bounds,
+                String zhText,
+                String enText,
+                boolean isMultiLine,
+                boolean isHint,
+                boolean isSubtitle) {
             this.bounds = new Rect(bounds);
             this.zhText = zhText;
             this.enText = enText;
             this.isMultiLine = isMultiLine;
             this.isHint = isHint;
+            this.isSubtitle = isSubtitle;
         }
     }
 
@@ -116,6 +124,7 @@ public final class OverlayCanvasView extends View {
     private void drawPatchMode(Canvas canvas, int viewW, int viewH) {
         final int bgColor = darkTheme ? Color.parseColor("#FF1B1D22") : Color.parseColor("#FFFFFFFF");
         final int fgColor = darkTheme ? Color.parseColor("#FFE8ECF4") : Color.parseColor("#FF1A1C1E");
+        final int subtitleFgColor = darkTheme ? Color.parseColor("#FFB0B7C3") : Color.parseColor("#FF5F6368");
         final int hintFgColor = darkTheme ? Color.parseColor("#FF9AA0A6") : Color.parseColor("#FF70757A");
 
         fillPaint.setColor(bgColor);
@@ -142,7 +151,13 @@ public final class OverlayCanvasView extends View {
             tempRect.set(left, top, right, bottom);
             canvas.drawRoundRect(tempRect, radius, radius, fillPaint);
 
-            textPaint.setColor(item.isHint ? hintFgColor : fgColor);
+            if (item.isHint) {
+                textPaint.setColor(hintFgColor);
+            } else if (item.isSubtitle) {
+                textPaint.setColor(subtitleFgColor);
+            } else {
+                textPaint.setColor(fgColor);
+            }
             textPaint.setAlpha(255);
 
             // 按原控件左边缘左对齐，使菜单项与技能列表保持整齐的垂直基线。

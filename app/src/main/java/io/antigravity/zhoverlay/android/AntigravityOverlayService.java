@@ -29,7 +29,7 @@ import io.antigravity.zhoverlay.core.SafetyFilter;
  */
 public final class AntigravityOverlayService extends AccessibilityService {
     private static final int MAX_DEPTH = 36;
-    private static final int MAX_NODES = 480;
+    private static final int MAX_NODES = 1800;
     private static final long CONTENT_DEBOUNCE_MS = 55L;
     private static final long SCROLL_SETTLE_MS = 120L;
     private static final long COLLECTOR_FLUSH_DELAY_MS = 4000L;
@@ -289,6 +289,7 @@ public final class AntigravityOverlayService extends AccessibilityService {
                 foundTargetApp = true;
                 int[] nodeCounter = new int[1];
                 Rect windowContentUnion = new Rect();
+                int compactMaxHeightPx = Math.round(48f * dm.density);
                 traverseNode(
                         root,
                         0,
@@ -298,6 +299,7 @@ public final class AntigravityOverlayService extends AccessibilityService {
                         screenW,
                         screenH,
                         winArea,
+                        compactMaxHeightPx,
                         offsetX,
                         offsetY,
                         occluders,
@@ -335,6 +337,7 @@ public final class AntigravityOverlayService extends AccessibilityService {
             }
             int[] nodeCounter = new int[1];
             Rect windowContentUnion = new Rect();
+            int compactMaxHeightPx = Math.round(48f * dm.density);
             traverseNode(
                     root,
                     0,
@@ -344,6 +347,7 @@ public final class AntigravityOverlayService extends AccessibilityService {
                     screenW,
                     screenH,
                     screenArea,
+                    compactMaxHeightPx,
                     offsetX,
                     offsetY,
                     occluders,
@@ -368,6 +372,7 @@ public final class AntigravityOverlayService extends AccessibilityService {
             int screenW,
             int screenH,
             long winArea,
+            int compactMaxHeightPx,
             int offsetX,
             int offsetY,
             List<Rect> occluders,
@@ -377,10 +382,11 @@ public final class AntigravityOverlayService extends AccessibilityService {
         if (node == null || depth > MAX_DEPTH || nodeCounter[0] >= MAX_NODES) {
             return;
         }
-        nodeCounter[0]++;
+        // 先过滤不可见节点再计数，防止屏幕外历史消息耗尽节点预算导致底部 5/5 steps 与 Orchestrator 漏扫描。
         if (!node.isVisibleToUser()) {
             return;
         }
+        nodeCounter[0]++;
 
         // 后序遍历：优先扫描子节点，防止 Compose 外层合并语义容器重复覆盖子节点。
         int childCount = node.getChildCount();
@@ -399,6 +405,7 @@ public final class AntigravityOverlayService extends AccessibilityService {
                         screenW,
                         screenH,
                         winArea,
+                        compactMaxHeightPx,
                         offsetX,
                         offsetY,
                         occluders,
@@ -461,21 +468,36 @@ public final class AntigravityOverlayService extends AccessibilityService {
         }
 
         String rawText = rawCs.toString();
-        String zh = engine.translate(rawText, isEditable, isHint);
-        if (zh != null) {
+        DictionaryEngine.TranslationResult result = engine.translateDetailed(rawText, isEditable, isHint);
+        if (result != null) {
             Rect localRect = new Rect(screenRect);
             localRect.offset(-offsetX, -offsetY);
-            boolean isMultiLine = zh.indexOf('\n') >= 0;
+            boolean isMultiLine = result.text.indexOf('\n') >= 0;
             acceptedScreenRects.add(screenRect);
             outItems.add(new OverlayCanvasView.OverlayItem(
-                    localRect, zh, SafetyFilter.normalize(rawText), isMultiLine, isHint));
+                    localRect,
+                    result.text,
+                    SafetyFilter.normalize(rawText),
+                    isMultiLine,
+                    isHint,
+                    result.isDescription));
             return;
         }
 
         if (collect) {
             List<String> candidates = engine.collectUnmatchedCandidates(rawText, isEditable, isHint);
-            for (String candidate : candidates) {
-                if (store.getCollector().record(candidate)) {
+            if (!candidates.isEmpty()) {
+                for (String candidate : candidates) {
+                    if (store.getCollector().record(candidate)) {
+                        collectorDirty = true;
+                    }
+                }
+            } else if (!isEditable
+                    && rawText.length() > SafetyFilter.MAX_COLLECTION_LENGTH
+                    && rawText.indexOf('\n') < 0
+                    && h <= compactMaxHeightPx) {
+                String compact = engine.extractCompactEllipsizedCandidate(rawText);
+                if (compact != null && store.getCollector().record(compact)) {
                     collectorDirty = true;
                 }
             }
