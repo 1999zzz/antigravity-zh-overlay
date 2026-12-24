@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">反重力汉化助手</string>
+    <string name="tile_label">反重力汉化</string>
+    <string name="accessibility_service_description">仅在打开 Google Antigravity 原生应用时，通过零联网权限的离线精准词库在穿透浮层上显示简体中文翻译。不修改原应用，不收集任何隐私或代码内容。</string>
+</resources>
