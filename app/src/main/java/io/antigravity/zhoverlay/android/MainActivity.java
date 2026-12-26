@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
@@ -27,6 +28,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.BaseAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -81,6 +83,8 @@ public final class MainActivity extends Activity {
     private int activeTab = TAB_CONTROL;
     private String searchQuery = "";
     private boolean onlyUserFilter = false;
+    private boolean showingCrashView = false;
+    private boolean bypassSavedCrashOnce = false;
 
     // 顶栏与底栏引用
     private LinearLayout topBar;
@@ -129,14 +133,28 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashDiagnostics.installGlobalHandler(this);
         if (savedInstanceState != null) {
             activeTab = savedInstanceState.getInt(STATE_ACTIVE_TAB, TAB_CONTROL);
             searchQuery = savedInstanceState.getString(STATE_SEARCH_QUERY, "");
+            if (searchQuery == null) {
+                searchQuery = "";
+            }
             onlyUserFilter = savedInstanceState.getBoolean(STATE_ONLY_USER, false);
         }
-        prefs = new OverlayPrefs(this);
-        store = GlossaryStore.getInstance(this);
-        rebuildUi();
+        String savedCrash = bypassSavedCrashOnce ? null : CrashDiagnostics.readLastCrash(this);
+        if (savedCrash != null) {
+            showCrashRecoveryView(savedCrash, true);
+            return;
+        }
+        try {
+            prefs = new OverlayPrefs(this);
+            store = GlossaryStore.getInstance(this);
+            rebuildUi();
+        } catch (Throwable t) {
+            String report = CrashDiagnostics.recordCrash(this, "MainActivity.onCreate", t);
+            showCrashRecoveryView(report, false);
+        }
     }
 
     @Override
@@ -150,17 +168,39 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        store.reloadAll();
-        refreshAllState();
-        QuickControlNotification.sync(this);
-        OverlayQuickTileService.requestRefresh(this);
+        if (showingCrashView) {
+            return;
+        }
+        try {
+            if (prefs == null) {
+                prefs = new OverlayPrefs(this);
+            }
+            if (store == null) {
+                store = GlossaryStore.getInstance(this);
+            }
+            store.reloadAll();
+            refreshAllState();
+            QuickControlNotification.sync(this);
+            OverlayQuickTileService.requestRefresh(this);
+        } catch (Throwable t) {
+            String report = CrashDiagnostics.recordCrash(this, "MainActivity.onResume", t);
+            showCrashRecoveryView(report, false);
+        }
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        rebuildUi();
-        refreshAllState();
+        if (showingCrashView) {
+            return;
+        }
+        try {
+            rebuildUi();
+            refreshAllState();
+        } catch (Throwable t) {
+            String report = CrashDiagnostics.recordCrash(this, "MainActivity.onConfigurationChanged", t);
+            showCrashRecoveryView(report, false);
+        }
     }
 
     @Override
@@ -181,8 +221,8 @@ public final class MainActivity extends Activity {
     }
 
     private void rebuildUi() {
+        showingCrashView = false;
         theme = UiTheme.from(this);
-        theme.applySystemBarAppearance(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -212,22 +252,28 @@ public final class MainActivity extends Activity {
 
         // Edge-to-Edge Insets：顶栏避开状态栏，底栏避开手势条。
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
-            topBar.setPadding(
-                    theme.dp(20) + sys.left,
-                    theme.dp(8) + sys.top,
-                    theme.dp(10) + sys.right,
-                    theme.dp(8));
-            bottomNav.setPadding(
-                    theme.dp(8) + sys.left,
-                    theme.dp(8),
-                    theme.dp(8) + sys.right,
-                    theme.dp(8) + sys.bottom);
-            contentFrame.setPadding(sys.left, 0, sys.right, 0);
+            try {
+                Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+                topBar.setPadding(
+                        theme.dp(20) + sys.left,
+                        theme.dp(8) + sys.top,
+                        theme.dp(10) + sys.right,
+                        theme.dp(8));
+                bottomNav.setPadding(
+                        theme.dp(8) + sys.left,
+                        theme.dp(8),
+                        theme.dp(8) + sys.right,
+                        theme.dp(8) + sys.bottom);
+                contentFrame.setPadding(sys.left, 0, sys.right, 0);
+            } catch (Throwable ignored) {
+                // 避免个别 ROM 窗口 Insets 回调异常导致崩溃。
+            }
             return insets;
         });
 
         setContentView(root);
+        // 延迟至 DecorView 挂载完成后再设置状态栏/导航栏明暗图标，避免启动期异常。
+        root.post(() -> theme.applySystemBarAppearance(MainActivity.this));
         selectTab(activeTab);
     }
 
@@ -281,7 +327,7 @@ public final class MainActivity extends Activity {
             pill.setLayoutParams(pillLp);
 
             ImageView icon = new ImageView(this);
-            icon.setImageResource(iconRes[i]);
+            UiKit.safeSetImageResource(icon, iconRes[i]);
             int iconSize = theme.dp(20);
             FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(iconSize, iconSize);
             iconLp.gravity = Gravity.CENTER;
@@ -315,8 +361,8 @@ public final class MainActivity extends Activity {
             navIcons[i].setColorFilter(selected ? theme.textPrimary : theme.textSecondary);
             navLabels[i].setTextColor(selected ? theme.textPrimary : theme.textSecondary);
             navLabels[i].setTypeface(selected
-                    ? android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                    : android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL));
+                    ? UiKit.mediumTypeface()
+                    : UiKit.regularTypeface());
         }
 
         if (tabIdx == TAB_CONTROL) {
@@ -359,7 +405,7 @@ public final class MainActivity extends Activity {
         headLp.leftMargin = theme.dp(10);
         statusHeaderRow.addView(statusHeadline, headLp);
 
-        TextView metaText = UiKit.text(this, "离线 · v1.3", UiTheme.SP_CAPTION, theme.textSecondary, false, true);
+        TextView metaText = UiKit.text(this, "离线 · v1.3.1", UiTheme.SP_CAPTION, theme.textSecondary, false, true);
         statusHeaderRow.addView(metaText);
         statusPanel.addView(statusHeaderRow);
 
@@ -573,7 +619,7 @@ public final class MainActivity extends Activity {
         searchBox.setBackground(UiKit.roundedShape(theme.bgMuted, theme.dp(12), Color.TRANSPARENT, 0));
 
         ImageView searchIcon = new ImageView(this);
-        searchIcon.setImageResource(R.drawable.ic_search);
+        UiKit.safeSetImageResource(searchIcon, R.drawable.ic_search);
         searchIcon.setColorFilter(theme.textSecondary);
         int sIcon = theme.dp(18);
         LinearLayout.LayoutParams sIconLp = new LinearLayout.LayoutParams(sIcon, sIcon);
@@ -879,7 +925,7 @@ public final class MainActivity extends Activity {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             ImageView chevron = new ImageView(this);
-            chevron.setImageResource(R.drawable.ic_chevron_right);
+            UiKit.safeSetImageResource(chevron, R.drawable.ic_chevron_right);
             chevron.setColorFilter(theme.textSecondary);
             int iconSize = theme.dp(18);
             row.addView(chevron, new LinearLayout.LayoutParams(iconSize, iconSize));
@@ -1306,6 +1352,146 @@ public final class MainActivity extends Activity {
         } catch (IOException | RuntimeException e) {
             toast("导出失败：" + e.getMessage());
         }
+    }
+
+    /**
+     * 零依赖纯原生崩溃自检捕获页：
+     * 刻意不调用 UiTheme、UiKit、自定义 Drawable 或 WindowInsetsController，
+     * 保证在极端 ROM 兼容性异常下仍可稳定渲染并支持一键复制完整堆栈。
+     */
+    private void showCrashRecoveryView(String report, boolean fromPreviousLaunch) {
+        showingCrashView = true;
+        final String safeReport = (report == null || report.trim().isEmpty())
+                ? "未获取到详细异常堆栈。"
+                : report;
+
+        boolean dark = false;
+        float density = 3.0f;
+        try {
+            int nightFlags = getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK;
+            dark = (nightFlags == Configuration.UI_MODE_NIGHT_YES);
+            density = getResources().getDisplayMetrics().density;
+        } catch (Throwable ignored) {
+            // 读取系统配置失败时回退默认浅色与密度。
+        }
+        final int padBase = Math.round(20 * density);
+        final int gapSm = Math.round(10 * density);
+        final int gapMd = Math.round(16 * density);
+
+        int bg = dark ? Color.parseColor("#121316") : Color.parseColor("#F5F5F2");
+        int fg = dark ? Color.parseColor("#F2F2EE") : Color.parseColor("#141413");
+        int sub = dark ? Color.parseColor("#B5B7BC") : Color.parseColor("#52524E");
+        int codeBg = dark ? Color.parseColor("#1C1E22") : Color.parseColor("#EAEAE6");
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(bg);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(padBase, padBase, padBase, padBase);
+
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            try {
+                Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+                content.setPadding(
+                        padBase + sys.left,
+                        padBase + sys.top,
+                        padBase + sys.right,
+                        padBase + sys.bottom);
+            } catch (Throwable ignored) {
+                // 避免系统栏 Insets 回调在异常页二次抛错。
+            }
+            return insets;
+        });
+
+        TextView titleView = new TextView(this);
+        titleView.setText(fromPreviousLaunch ? "上次启动发生异常" : "启动遇到兼容性异常");
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        titleView.setTextColor(fg);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        content.addView(titleView);
+
+        TextView descView = new TextView(this);
+        descView.setText(
+                "已本地拦截并保存报错信息（全程零网络上传）。你可以直接复制下方完整堆栈发回排查，或尝试清除记录后重新进入主界面。");
+        descView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        descView.setTextColor(sub);
+        descView.setPadding(0, gapSm, 0, gapMd);
+        content.addView(descView);
+
+        Button copyBtn = new Button(this);
+        copyBtn.setText("复制完整报错堆栈");
+        copyBtn.setAllCaps(false);
+        copyBtn.setOnClickListener(v -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("AntigravityZhOverlay崩溃堆栈", safeReport));
+                    toast("已复制完整报错堆栈");
+                } else {
+                    toast("无法访问系统剪贴板，请长按下方文字手动复制");
+                }
+            } catch (Throwable ignored) {
+                toast("复制失败，请长按下方文字手动复制");
+            }
+        });
+        content.addView(copyBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button retryBtn = new Button(this);
+        retryBtn.setText("清除记录并尝试进入主界面");
+        retryBtn.setAllCaps(false);
+        retryBtn.setOnClickListener(v -> {
+            CrashDiagnostics.clearLastCrash(this);
+            bypassSavedCrashOnce = true;
+            showingCrashView = false;
+            try {
+                prefs = new OverlayPrefs(this);
+                store = GlossaryStore.getInstance(this);
+                rebuildUi();
+                refreshAllState();
+            } catch (Throwable t) {
+                String nextReport = CrashDiagnostics.recordCrash(this, "MainActivity.retryLaunch", t);
+                showCrashRecoveryView(nextReport, false);
+            }
+        });
+        LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        retryLp.topMargin = gapSm;
+        content.addView(retryBtn, retryLp);
+
+        Button a11yBtn = new Button(this);
+        a11yBtn.setText("前往系统无障碍设置");
+        a11yBtn.setAllCaps(false);
+        a11yBtn.setOnClickListener(v -> openAccessibilitySettings());
+        LinearLayout.LayoutParams a11yLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        a11yLp.topMargin = gapSm;
+        content.addView(a11yBtn, a11yLp);
+
+        TextView stackLabel = new TextView(this);
+        stackLabel.setText("报错详情（长按可自由选择）");
+        stackLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        stackLabel.setTextColor(sub);
+        stackLabel.setPadding(0, gapMd, 0, Math.round(6 * density));
+        content.addView(stackLabel);
+
+        TextView stackView = new TextView(this);
+        stackView.setText(safeReport);
+        stackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        stackView.setTypeface(Typeface.MONOSPACE);
+        stackView.setTextColor(fg);
+        stackView.setBackgroundColor(codeBg);
+        int codePad = Math.round(12 * density);
+        stackView.setPadding(codePad, codePad, codePad, codePad);
+        stackView.setTextIsSelectable(true);
+        content.addView(stackView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        scroll.addView(content);
+        setContentView(scroll);
     }
 
     private void toast(String msg) {

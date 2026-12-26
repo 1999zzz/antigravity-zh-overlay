@@ -2,13 +2,17 @@
 
 专为 **Android 14+ 未 Root 手机** 打造的 Google Antigravity 原生 App（`com.google.android.apps.antigravity`）**无侵入离线汉化插件**，并附带覆盖云端 **Remote Agents** 与电脑端 **Remote Control** 的全局简体中文 AI 输出规则包。
 
-## 核心特点（v1.3.0）
+## 核心特点（v1.3.1）
 
+- **启动兼容性加固与内置崩溃自检页（v1.3.1 新增）**：
+  - 保留纸墨极简自适应桌面图标与单色主题图标，同时补齐标准 `mipmap-xxxhdpi` PNG 回退图标并清理全部矢量图标写法；
+  - 延迟应用系统栏明暗适配、字体懒加载与图标安全兜底，彻底规避部分定制 ROM 启动期兼容性闪退；
+  - 内置零依赖全局异常捕获与纯原生崩溃自检页（仅在发生异常时出现，平时完全无感），支持一键复制完整堆栈。
 - **全新「建筑纸墨极简风（Porcelain & Ink）」UI 与三栏导航**：
   - 瓷白画廊底配墨黑主操作、深墨炭黑暗色模式与 `1px` 建筑细线，告别卡片堆叠与按钮墙；
   - 底部三栏清晰分流：**控制**（启停主操作、呈现/主题/字号统一分段条、快捷开关）、**AI 补词**（采集开关、两步剪贴板闭环、待译清单）、**词库**（`tabular-nums` 统计条 + 60fps 全屏可搜索复用列表 + 右上角菜单）；
   - 重绘 **Android 14+ 自适应极简几何图标**（支持桌面单色主题图标），并将对照标签胶囊同步升级为墨黑/瓷白高对比风。
-- **贴片字号档位调节（新增）**：支持 **紧凑 / 标准 / 偏大** 三档贴片与对照标签字号缩放，即时生效。
+- **贴片字号档位调节**：支持 **紧凑 / 标准 / 偏大** 三档贴片与对照标签字号缩放，即时生效。
 - **不修改官方 APK 本体**：完整保留 Google Play 原版签名、Google 账号 OAuth 登录、FCM 推送与商店自动更新。
 - **零网络权限（100% 物理离线）**：绝不声明 `INTERNET`、`ACCESS_NETWORK_STATE`、`SYSTEM_ALERT_WINDOW`、存储或截屏权限；仅使用 1 项可选的纯本地 `POST_NOTIFICATIONS` 权限用于在通知栏展示静音快捷开关卡片。
 - **免切回 App 快捷控制**：左侧通知栏常驻静音卡片（暂停/恢复、切对照/切贴片、开/关采集）+ 右侧控制中心二态磁贴（一键添加）。
@@ -18,10 +22,10 @@
 
 ## 一、下载与安装（支持无缝覆盖升级）
 
-- **手机一键直链下载（v1.3.0）**：[AntigravityZhOverlay-v1.3.0.apk](https://github.com/1999zzz/antigravity-zh-overlay/raw/main/releases/AntigravityZhOverlay-v1.3.0.apk)
+- **手机一键直链下载（v1.3.1）**：[AntigravityZhOverlay-v1.3.1.apk](https://github.com/1999zzz/antigravity-zh-overlay/raw/main/releases/AntigravityZhOverlay-v1.3.1.apk)
 - **Releases 版本说明页面**：[GitHub Releases](https://github.com/1999zzz/antigravity-zh-overlay/releases)
 
-- 沿用与 v1.0.0–v1.2.0 相同的本地签名证书：**直接覆盖安装即可升级，无需卸载旧版，无需重新解锁受限设置**。
+- 沿用与 v1.0.0–v1.3.0 相同的本地签名证书：**直接覆盖安装即可升级，无需卸载旧版，无需重新解锁受限设置**。
 - 无需卸载或改动 Google Play 原版 Google Antigravity。
 
 ---

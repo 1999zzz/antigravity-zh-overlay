@@ -6,20 +6,17 @@
     android:viewportHeight="108">
     <!-- 建筑几何双语字标：A 尖拱融合「中」十字平衡线，全部置于 66x66 安全区内 -->
     <path
-        android:fillColor="@android:color/transparent"
         android:pathData="M35,71L54,32L73,71"
         android:strokeWidth="5.2"
         android:strokeColor="#F7F7F5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path
-        android:fillColor="@android:color/transparent"
         android:pathData="M42,57L66,57"
         android:strokeWidth="4.6"
         android:strokeColor="#F7F7F5"
         android:strokeLineCap="round" />
     <path
-        android:fillColor="@android:color/transparent"
         android:pathData="M54,48L54,69"
         android:strokeWidth="4.6"
         android:strokeColor="#F7F7F5"

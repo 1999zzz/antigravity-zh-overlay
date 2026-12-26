@@ -8,20 +8,17 @@
         android:fillColor="#141413"
         android:pathData="M24,6h60c9.94,0 18,8.06 18,18v60c0,9.94 -8.06,18 -18,18H24c-9.94,0 -18,-8.06 -18,-18V24C6,14.06 14.06,6 24,6z" />
     <path
-        android:fillColor="@android:color/transparent"
         android:pathData="M34,74L54,30L74,74"
         android:strokeWidth="5.6"
         android:strokeColor="#F7F7F5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path
-        android:fillColor="@android:color/transparent"
         android:pathData="M41,58L67,58"
         android:strokeWidth="4.8"
         android:strokeColor="#F7F7F5"
         android:strokeLineCap="round" />
     <path
-        android:fillColor="@android:color/transparent"
         android:pathData="M54,48L54,71"
         android:strokeWidth="4.8"
         android:strokeColor="#F7F7F5"

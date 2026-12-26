@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.view.View;
+import android.view.Window;
 import android.view.WindowInsetsController;
 
 /**
@@ -94,14 +96,33 @@ public final class UiTheme {
 
     /**
      * 同步系统状态栏与导航栏图标明暗对比，适配 Edge-to-Edge。
+     * 必须通过 peekDecorView() 避免在 setContentView 前提前触发 DecorView 初始化。
      */
     public void applySystemBarAppearance(Activity activity) {
-        WindowInsetsController controller = activity.getWindow().getInsetsController();
-        if (controller == null) {
+        if (activity == null) {
             return;
         }
-        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        controller.setSystemBarsAppearance(isDark ? 0 : mask, mask);
+        try {
+            Window window = activity.getWindow();
+            if (window == null) {
+                return;
+            }
+            View decor = window.peekDecorView();
+            if (decor == null) {
+                return;
+            }
+            WindowInsetsController controller = decor.getWindowInsetsController();
+            if (controller == null) {
+                controller = window.getInsetsController();
+            }
+            if (controller == null) {
+                return;
+            }
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            controller.setSystemBarsAppearance(isDark ? 0 : mask, mask);
+        } catch (Throwable ignored) {
+            // 部分定制 ROM 在窗口切换瞬间可能抛异常，静默忽略以保障主界面稳定启动。
+        }
     }
 }

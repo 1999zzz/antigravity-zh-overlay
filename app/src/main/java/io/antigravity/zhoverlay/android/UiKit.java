@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
@@ -25,8 +26,52 @@ import io.antigravity.zhoverlay.R;
  * 原生 Android 14/15 极简 UI 组件工厂（自带 RippleDrawable 触控水波纹、统一圆角与 1px 细分割线）。
  */
 public final class UiKit {
-    private static final Typeface TYPE_MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-    private static final Typeface TYPE_REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
+    private static Typeface cachedMediumTypeface;
+    private static Typeface cachedRegularTypeface;
+
+    /**
+     * 懒加载中等字重字体，规避定制 ROM 上静态类初始化阶段异常。
+     */
+    public static Typeface mediumTypeface() {
+        if (cachedMediumTypeface == null) {
+            try {
+                Typeface tf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+                cachedMediumTypeface = (tf != null) ? tf : Typeface.DEFAULT;
+            } catch (Throwable ignored) {
+                cachedMediumTypeface = Typeface.DEFAULT;
+            }
+        }
+        return cachedMediumTypeface;
+    }
+
+    /**
+     * 懒加载常规字重字体，规避定制 ROM 上静态类初始化阶段异常。
+     */
+    public static Typeface regularTypeface() {
+        if (cachedRegularTypeface == null) {
+            try {
+                Typeface tf = Typeface.create("sans-serif", Typeface.NORMAL);
+                cachedRegularTypeface = (tf != null) ? tf : Typeface.DEFAULT;
+            } catch (Throwable ignored) {
+                cachedRegularTypeface = Typeface.DEFAULT;
+            }
+        }
+        return cachedRegularTypeface;
+    }
+
+    /**
+     * 安全加载图标资源，避免个别定制系统矢量解析异常导致整页闪退。
+     */
+    public static void safeSetImageResource(ImageView view, int resId) {
+        if (view == null) {
+            return;
+        }
+        try {
+            view.setImageResource(resId);
+        } catch (Throwable ignored) {
+            view.setImageDrawable(null);
+        }
+    }
 
     /**
      * 统一分段控制器句柄，用于在不重建布局的情况下切换选中态。
@@ -50,7 +95,7 @@ public final class UiKit {
                 boolean active = (i == activeIndex);
                 if (active) {
                     tv.setTextColor(theme.textPrimary);
-                    tv.setTypeface(TYPE_MEDIUM);
+                    tv.setTypeface(mediumTypeface());
                     tv.setBackground(rippleRounded(
                             theme.bgSurface,
                             theme.rippleOnSurface,
@@ -59,7 +104,7 @@ public final class UiKit {
                             strokePx));
                 } else {
                     tv.setTextColor(theme.textSecondary);
-                    tv.setTypeface(TYPE_REGULAR);
+                    tv.setTypeface(regularTypeface());
                     tv.setBackground(rippleRounded(
                             Color.TRANSPARENT,
                             theme.rippleOnSurface,
@@ -84,15 +129,19 @@ public final class UiKit {
         return gd;
     }
 
-    public static RippleDrawable rippleRounded(
+    public static Drawable rippleRounded(
             int fillColor,
             int rippleColor,
             int radiusPx,
             int strokeColor,
             int strokePx) {
         GradientDrawable content = roundedShape(fillColor, radiusPx, strokeColor, strokePx);
-        GradientDrawable mask = roundedShape(Color.WHITE, radiusPx, Color.TRANSPARENT, 0);
-        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
+        try {
+            GradientDrawable mask = roundedShape(Color.WHITE, radiusPx, Color.TRANSPARENT, 0);
+            return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
+        } catch (Throwable ignored) {
+            return content;
+        }
     }
 
     public static TextView text(
@@ -106,9 +155,13 @@ public final class UiKit {
         tv.setText(value);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         tv.setTextColor(color);
-        tv.setTypeface(medium ? TYPE_MEDIUM : TYPE_REGULAR);
+        tv.setTypeface(medium ? mediumTypeface() : regularTypeface());
         if (tabularNums) {
-            tv.setFontFeatureSettings("tnum");
+            try {
+                tv.setFontFeatureSettings("tnum");
+            } catch (Throwable ignored) {
+                // 个别系统字体不支持 OpenType tnum 特性时静默降级。
+            }
         }
         return tv;
     }
@@ -185,7 +238,7 @@ public final class UiKit {
             int drawableRes,
             String contentDesc) {
         ImageView iv = new ImageView(context);
-        iv.setImageResource(drawableRes);
+        safeSetImageResource(iv, drawableRes);
         iv.setColorFilter(theme.textPrimary);
         iv.setContentDescription(contentDesc);
         int size = theme.dp(44);
@@ -292,7 +345,7 @@ public final class UiKit {
         textCol.addView(descView);
 
         ImageView chevron = new ImageView(context);
-        chevron.setImageResource(R.drawable.ic_chevron_right);
+        safeSetImageResource(chevron, R.drawable.ic_chevron_right);
         chevron.setColorFilter(theme.textSecondary);
         int iconSize = theme.dp(20);
         row.addView(textCol, new LinearLayout.LayoutParams(
