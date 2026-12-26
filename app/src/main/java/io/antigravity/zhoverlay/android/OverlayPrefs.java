@@ -19,6 +19,41 @@ public final class OverlayPrefs {
     private static final String KEY_THEME_MODE = "theme_mode";
     private static final String KEY_COLLECT_UNMATCHED = "collect_unmatched";
     private static final String KEY_NOTIFICATION_CONTROL = "notification_control";
+    private static final String KEY_FONT_SCALE = "font_scale";
+
+    public enum FontScale {
+        COMPACT("紧凑", 0.88f),
+        NORMAL("标准", 1.00f),
+        LARGE("偏大", 1.12f);
+
+        private final String label;
+        private final float factor;
+
+        FontScale(String label, float factor) {
+            this.label = label;
+            this.factor = factor;
+        }
+
+        public String getLabel() {
+            return label;
+        }
+
+        public float getFactor() {
+            return factor;
+        }
+
+        public static FontScale fromName(String name) {
+            if (name == null) {
+                return NORMAL;
+            }
+            for (FontScale scale : values()) {
+                if (scale.name().equals(name)) {
+                    return scale;
+                }
+            }
+            return NORMAL;
+        }
+    }
 
     public enum DisplayMode {
         PATCH("原地覆盖"),
@@ -93,6 +128,14 @@ public final class OverlayPrefs {
     public OverlayPrefs(Context context) {
         this.prefs = context.getApplicationContext()
                 .getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+    }
+
+    public FontScale getFontScale() {
+        return FontScale.fromName(prefs.getString(KEY_FONT_SCALE, FontScale.NORMAL.name()));
+    }
+
+    public void setFontScale(FontScale scale) {
+        prefs.edit().putString(KEY_FONT_SCALE, scale.name()).apply();
     }
 
     public DisplayMode getDisplayMode() {

@@ -12,8 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Bundle;
@@ -23,14 +22,17 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
+import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -41,6 +43,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -52,9 +55,11 @@ import io.antigravity.zhoverlay.core.GlossaryData;
 import io.antigravity.zhoverlay.core.GlossaryJsonCodec;
 
 /**
- * 反重力汉化助手 v1.1.0 主控制台：
- * 包含通知栏常驻快捷开关、一键添加控制中心磁贴、无缝模式/主题设置、
- * 2 步剪贴板 AI 批量补词闭环及离线词库管理。
+ * 反重力汉化助手 v1.3.0 主界面（建筑纸墨极简风 · Porcelain & Ink）。
+ * 三栏底部导航清晰分流：
+ * - Tab 0「控制」：服务状态与一键启停、呈现/主题/字号统一分段条、通知栏与控制中心磁贴；
+ * - Tab 1「AI 补词」：采集开关、2 步剪贴板 AI 批量翻译闭环与待译漏词清单；
+ * - Tab 2「词库」：顶部 tabular-nums 统计条、全屏可搜索 60fps 复用双语列表与右上角收纳菜单。
  */
 public final class MainActivity extends Activity {
     private static final int REQ_IMPORT_GLOSSARY = 1001;
@@ -62,50 +67,91 @@ public final class MainActivity extends Activity {
     private static final int REQ_EXPORT_UNMATCHED = 1003;
     private static final int REQ_POST_NOTIF = 1004;
 
+    private static final int TAB_CONTROL = 0;
+    private static final int TAB_AI = 1;
+    private static final int TAB_GLOSSARY = 2;
+    private static final String STATE_ACTIVE_TAB = "active_tab";
+    private static final String STATE_SEARCH_QUERY = "search_query";
+    private static final String STATE_ONLY_USER = "only_user";
+
     private OverlayPrefs prefs;
     private GlossaryStore store;
+    private UiTheme theme;
 
-    private LinearLayout rootContainer;
-    private ScrollView scrollView;
-    private TextView statusTitle;
+    private int activeTab = TAB_CONTROL;
+    private String searchQuery = "";
+    private boolean onlyUserFilter = false;
+
+    // 顶栏与底栏引用
+    private LinearLayout topBar;
+    private TextView topBarTitle;
+    private ImageView topAddBtn;
+    private ImageView topMoreBtn;
+    private FrameLayout contentFrame;
+    private LinearLayout bottomNav;
+    private final View[] tabPages = new View[3];
+    private final LinearLayout[] navItems = new LinearLayout[3];
+    private final ImageView[] navIcons = new ImageView[3];
+    private final View[] navIconPills = new View[3];
+    private final TextView[] navLabels = new TextView[3];
+
+    // Tab 0「控制」引用
+    private LinearLayout statusPanel;
+    private View statusDot;
+    private TextView statusHeadline;
     private TextView statusDesc;
-    private View statusCard;
-    private TextView statsView;
-    private TextView unmatchedCountView;
-    private LinearLayout unmatchedListContainer;
-    private Switch collectSwitch;
+    private TextView statusPrimaryBtn;
+    private TextView statusSecondaryLink;
+    private UiKit.SegmentedControl modeControl;
+    private UiKit.SegmentedControl themeControl;
+    private UiKit.SegmentedControl fontScaleControl;
     private Switch notifControlSwitch;
 
-    private final List<Button> modeButtons = new ArrayList<>();
-    private final List<Button> themeButtons = new ArrayList<>();
+    // Tab 1「AI 补词」引用
+    private Switch collectSwitch;
+    private TextView aiSummaryText;
+    private TextView aiPrimaryBtn;
+    private TextView aiSecondaryLeft;
+    private TextView aiSecondaryRight;
+    private LinearLayout unmatchedPanel;
 
-    private boolean isDarkUi;
-    private int colorBg;
-    private int colorCard;
-    private int colorCardBorder;
-    private int colorTextPrimary;
-    private int colorTextSecondary;
-    private int colorAccent;
-    private int colorAccentSoft;
-    private int colorSuccessBg;
-    private int colorSuccessText;
-    private int colorWarnBg;
-    private int colorWarnText;
+    // Tab 2「词库」引用
+    private TextView statBuiltInValue;
+    private TextView statUserValue;
+    private TextView statTemplateValue;
+    private EditText glossarySearchInput;
+    private TextView glossarySearchClear;
+    private UiKit.SegmentedControl glossaryFilterControl;
+    private ListView glossaryListView;
+    private GlossaryAdapter glossaryAdapter;
+    private TextView glossaryEmptyView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            activeTab = savedInstanceState.getInt(STATE_ACTIVE_TAB, TAB_CONTROL);
+            searchQuery = savedInstanceState.getString(STATE_SEARCH_QUERY, "");
+            onlyUserFilter = savedInstanceState.getBoolean(STATE_ONLY_USER, false);
+        }
         prefs = new OverlayPrefs(this);
         store = GlossaryStore.getInstance(this);
-        resolveColors();
-        buildContentView();
+        rebuildUi();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(STATE_ACTIVE_TAB, activeTab);
+        outState.putString(STATE_SEARCH_QUERY, searchQuery);
+        outState.putBoolean(STATE_ONLY_USER, onlyUserFilter);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         store.reloadAll();
-        refreshState();
+        refreshAllState();
         QuickControlNotification.sync(this);
         OverlayQuickTileService.requestRefresh(this);
     }
@@ -113,9 +159,8 @@ public final class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        resolveColors();
-        buildContentView();
-        refreshState();
+        rebuildUi();
+        refreshAllState();
     }
 
     @Override
@@ -124,204 +169,852 @@ public final class MainActivity extends Activity {
         if (requestCode == REQ_POST_NOTIF) {
             boolean granted = grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            prefs.setNotificationControlEnabled(granted);
             if (granted) {
-                prefs.setNotificationControlEnabled(true);
                 QuickControlNotification.sync(this);
-                toast("已开启通知栏常驻快捷开关");
+                toast("已开启通知栏常驻开关");
             } else {
-                prefs.setNotificationControlEnabled(false);
-                toast("未授予通知权限，仍可使用右侧控制中心磁贴");
+                toast("未授予通知权限，仍可使用控制中心磁贴");
             }
             refreshNotifSwitch();
         }
     }
 
-    private void resolveColors() {
-        int nightFlags = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        isDarkUi = (nightFlags == Configuration.UI_MODE_NIGHT_YES);
-        if (isDarkUi) {
-            colorBg = Color.parseColor("#111318");
-            colorCard = Color.parseColor("#1B1F27");
-            colorCardBorder = Color.parseColor("#2A303C");
-            colorTextPrimary = Color.parseColor("#ECEFF4");
-            colorTextSecondary = Color.parseColor("#A0A8B8");
-            colorAccent = Color.parseColor("#60A5FA");
-            colorAccentSoft = Color.parseColor("#24344D");
-            colorSuccessBg = Color.parseColor("#152E24");
-            colorSuccessText = Color.parseColor("#6EE7B7");
-            colorWarnBg = Color.parseColor("#332312");
-            colorWarnText = Color.parseColor("#FCD34D");
-        } else {
-            colorBg = Color.parseColor("#F3F5F9");
-            colorCard = Color.parseColor("#FFFFFF");
-            colorCardBorder = Color.parseColor("#E1E6EF");
-            colorTextPrimary = Color.parseColor("#111827");
-            colorTextSecondary = Color.parseColor("#4B5563");
-            colorAccent = Color.parseColor("#1D4ED8");
-            colorAccentSoft = Color.parseColor("#DBEAFE");
-            colorSuccessBg = Color.parseColor("#DCFCE7");
-            colorSuccessText = Color.parseColor("#166534");
-            colorWarnBg = Color.parseColor("#FEF3C7");
-            colorWarnText = Color.parseColor("#92400E");
+    private void rebuildUi() {
+        theme = UiTheme.from(this);
+        theme.applySystemBarAppearance(this);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(theme.bgCanvas);
+
+        topBar = buildTopBar();
+        root.addView(topBar);
+
+        contentFrame = new FrameLayout(this);
+        tabPages[TAB_CONTROL] = buildControlTab();
+        tabPages[TAB_AI] = buildAiTab();
+        tabPages[TAB_GLOSSARY] = buildGlossaryTab();
+        for (View page : tabPages) {
+            contentFrame.addView(page, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
-    }
+        root.addView(contentFrame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-    private void buildContentView() {
-        scrollView = new ScrollView(this);
-        scrollView.setBackgroundColor(colorBg);
-        scrollView.setFillViewport(true);
+        View navDivider = new View(this);
+        navDivider.setBackgroundColor(theme.hairline);
+        root.addView(navDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(theme.density))));
 
-        rootContainer = new LinearLayout(this);
-        rootContainer.setOrientation(LinearLayout.VERTICAL);
-        int basePad = dp(16);
-        rootContainer.setPadding(basePad, basePad, basePad, dp(28));
+        bottomNav = buildBottomNav();
+        root.addView(bottomNav);
 
-        // 适配 Android 15+ Edge-to-Edge，避免内容被状态栏或手势导航条遮挡。
-        scrollView.setOnApplyWindowInsetsListener((v, insets) -> {
+        // Edge-to-Edge Insets：顶栏避开状态栏，底栏避开手势条。
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
-            rootContainer.setPadding(
-                    basePad + sys.left,
-                    basePad + sys.top,
-                    basePad + sys.right,
-                    dp(28) + sys.bottom);
+            topBar.setPadding(
+                    theme.dp(20) + sys.left,
+                    theme.dp(8) + sys.top,
+                    theme.dp(10) + sys.right,
+                    theme.dp(8));
+            bottomNav.setPadding(
+                    theme.dp(8) + sys.left,
+                    theme.dp(8),
+                    theme.dp(8) + sys.right,
+                    theme.dp(8) + sys.bottom);
+            contentFrame.setPadding(sys.left, 0, sys.right, 0);
             return insets;
         });
 
-        rootContainer.addView(buildHeader());
-        rootContainer.addView(buildStatusCard());
-        rootContainer.addView(buildQuickSwitchCard());
-        rootContainer.addView(buildModeAndThemeCard());
-        rootContainer.addView(buildUnmatchedCard());
-        rootContainer.addView(buildGlossaryCard());
-        rootContainer.addView(buildHelpCard());
-
-        scrollView.addView(rootContainer);
-        setContentView(scrollView);
+        setContentView(root);
+        selectTab(activeTab);
     }
 
-    private View buildHeader() {
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(14);
-        header.setLayoutParams(lp);
+    private LinearLayout buildTopBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(theme.bgCanvas);
+        bar.setMinimumHeight(theme.dp(60));
+        bar.setPadding(theme.dp(20), theme.dp(8), theme.dp(10), theme.dp(8));
 
-        TextView title = new TextView(this);
-        title.setText("反重力汉化助手 v1.2");
-        title.setTextColor(colorTextPrimary);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Google Antigravity 手机端免 Root 离线汉化插件");
-        subtitle.setTextColor(colorTextSecondary);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        subtitle.setPadding(0, dp(3), 0, dp(8));
-        header.addView(subtitle);
-
-        TextView badge = new TextView(this);
-        badge.setText("零网络权限 · 100% 物理离线 · 无缝原生覆盖");
-        badge.setTextColor(colorAccent);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
-        badge.setBackground(roundBg(colorAccentSoft, 12, Color.TRANSPARENT, 0));
-        badge.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        header.addView(badge);
-
-        return header;
-    }
-
-    private View buildStatusCard() {
-        LinearLayout card = createCard();
-        statusCard = card;
-
-        statusTitle = new TextView(this);
-        statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        statusTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(statusTitle);
-
-        statusDesc = new TextView(this);
-        statusDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        statusDesc.setPadding(0, dp(4), 0, dp(12));
-        card.addView(statusDesc);
-
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        Button openA11yBtn = createPrimaryButton("打开无障碍设置");
-        openA11yBtn.setOnClickListener(v -> {
-            Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
-            try {
-                startActivity(intent);
-            } catch (RuntimeException e) {
-                toast("无法直接打开无障碍设置，请手动前往系统设置");
-            }
-        });
-        btnRow.addView(openA11yBtn, weightedParams(1.3f, 8));
-
-        Button openAppInfoBtn = createOutlineButton("解除受限设置");
-        openAppInfoBtn.setOnClickListener(v -> {
-            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-            intent.setData(Uri.parse("package:" + getPackageName()));
-            try {
-                startActivity(intent);
-                toast("点击右上角菜单 → 允许受限设置");
-            } catch (RuntimeException e) {
-                toast("无法打开应用详情页");
-            }
-        });
-        btnRow.addView(openAppInfoBtn, weightedParams(1f, 0));
-
-        card.addView(btnRow);
-        return card;
-    }
-
-    private View buildQuickSwitchCard() {
-        LinearLayout card = createCard();
-        card.addView(createSectionTitle("快捷开关入口（免切回助手）"));
-
-        LinearLayout switchRow = new LinearLayout(this);
-        switchRow.setOrientation(LinearLayout.HORIZONTAL);
-        switchRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        TextView swTitle = new TextView(this);
-        swTitle.setText("通知栏常驻快捷开关");
-        swTitle.setTextColor(colorTextPrimary);
-        swTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        swTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        textCol.addView(swTitle);
-        TextView swDesc = new TextView(this);
-        swDesc.setText("左滑通知栏展示静音卡片：一键暂停/恢复、切对照/贴片、开/关漏词采集（仅本地通知权限）");
-        swDesc.setTextColor(colorTextSecondary);
-        swDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        textCol.addView(swDesc);
-        switchRow.addView(textCol, new LinearLayout.LayoutParams(
+        topBarTitle = UiKit.displayTitle(this, theme, "反重力汉化");
+        bar.addView(topBarTitle, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        notifControlSwitch = new Switch(this);
-        switchRow.addView(notifControlSwitch);
-        card.addView(switchRow);
+        topAddBtn = UiKit.iconButton(this, theme, R.drawable.ic_add, "新增词条");
+        topAddBtn.setOnClickListener(v -> showEditEntryDialog("", "", false));
+        bar.addView(topAddBtn);
 
-        Button addTileBtn = createOutlineButton("一键添加到控制中心磁贴");
-        LinearLayout.LayoutParams addTileLp = new LinearLayout.LayoutParams(
+        topMoreBtn = UiKit.iconButton(this, theme, R.drawable.ic_more, "更多操作");
+        topMoreBtn.setOnClickListener(this::showOverflowMenu);
+        bar.addView(topMoreBtn);
+        return bar;
+    }
+
+    private LinearLayout buildBottomNav() {
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setBackgroundColor(theme.bgSurface);
+        nav.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+
+        int[] iconRes = {R.drawable.ic_nav_control, R.drawable.ic_nav_ai, R.drawable.ic_nav_glossary};
+        String[] labels = {"控制", "AI 补词", "词库"};
+
+        for (int i = 0; i < 3; i++) {
+            final int tabIdx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setMinimumHeight(theme.dp(56));
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setBackground(UiKit.rippleRounded(
+                    Color.TRANSPARENT, theme.rippleOnSurface, theme.dp(14), Color.TRANSPARENT, 0));
+            item.setOnClickListener(v -> selectTab(tabIdx));
+
+            FrameLayout pill = new FrameLayout(this);
+            LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+                    theme.dp(52), theme.dp(30));
+            pillLp.bottomMargin = theme.dp(3);
+            pill.setLayoutParams(pillLp);
+
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(iconRes[i]);
+            int iconSize = theme.dp(20);
+            FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(iconSize, iconSize);
+            iconLp.gravity = Gravity.CENTER;
+            pill.addView(icon, iconLp);
+
+            TextView label = UiKit.text(this, labels[i], UiTheme.SP_CAPTION, theme.textSecondary, false, true);
+            label.setGravity(Gravity.CENTER);
+            label.setSingleLine(true);
+
+            item.addView(pill);
+            item.addView(label);
+            nav.addView(item, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            navItems[i] = item;
+            navIconPills[i] = pill;
+            navIcons[i] = icon;
+            navLabels[i] = label;
+        }
+        return nav;
+    }
+
+    private void selectTab(int tabIdx) {
+        activeTab = tabIdx;
+        for (int i = 0; i < 3; i++) {
+            boolean selected = (i == tabIdx);
+            tabPages[i].setVisibility(selected ? View.VISIBLE : View.GONE);
+            navIconPills[i].setBackground(selected
+                    ? UiKit.roundedShape(theme.bgMuted, theme.dp(15), Color.TRANSPARENT, 0)
+                    : null);
+            navIcons[i].setColorFilter(selected ? theme.textPrimary : theme.textSecondary);
+            navLabels[i].setTextColor(selected ? theme.textPrimary : theme.textSecondary);
+            navLabels[i].setTypeface(selected
+                    ? android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                    : android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL));
+        }
+
+        if (tabIdx == TAB_CONTROL) {
+            topBarTitle.setText("反重力汉化");
+            topAddBtn.setVisibility(View.GONE);
+        } else if (tabIdx == TAB_AI) {
+            topBarTitle.setText("AI 补词");
+            topAddBtn.setVisibility(View.GONE);
+        } else {
+            topBarTitle.setText("离线词库");
+            topAddBtn.setVisibility(View.VISIBLE);
+        }
+    }
+
+    // ==================== Tab 0: 控制 ====================
+
+    private View buildControlTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(theme.dp(20), theme.dp(6), theme.dp(20), theme.dp(20));
+
+        // 1. 状态主面板（单一主操作 CTA）
+        statusPanel = UiKit.surfacePanel(this, theme);
+        statusPanel.setPadding(theme.dp(18), theme.dp(18), theme.dp(18), theme.dp(16));
+
+        LinearLayout statusHeaderRow = new LinearLayout(this);
+        statusHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        statusDot = UiKit.statusDot(this, theme, theme.warnDot);
+        statusHeaderRow.addView(statusDot);
+
+        statusHeadline = UiKit.text(this, "检查服务状态...", UiTheme.SP_HEADING, theme.textPrimary, true, false);
+        LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        headLp.leftMargin = theme.dp(10);
+        statusHeaderRow.addView(statusHeadline, headLp);
+
+        TextView metaText = UiKit.text(this, "离线 · v1.3", UiTheme.SP_CAPTION, theme.textSecondary, false, true);
+        statusHeaderRow.addView(metaText);
+        statusPanel.addView(statusHeaderRow);
+
+        statusDesc = UiKit.text(this, "", UiTheme.SP_BODY, theme.textSecondary, false, false);
+        statusDesc.setLineSpacing(theme.dp(3), 1.0f);
+        statusDesc.setPadding(0, theme.dp(8), 0, theme.dp(16));
+        statusPanel.addView(statusDesc);
+
+        statusPrimaryBtn = UiKit.primaryButton(this, theme, "前往开启无障碍服务");
+        statusPanel.addView(statusPrimaryBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        statusSecondaryLink = UiKit.ghostTextButton(this, theme, "无法开启？前往解除受限设置");
+        LinearLayout.LayoutParams secLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        addTileLp.topMargin = dp(10);
-        addTileBtn.setOnClickListener(v -> requestAddQuickTile());
-        card.addView(addTileBtn, addTileLp);
+        secLp.topMargin = theme.dp(4);
+        statusSecondaryLink.setOnClickListener(v -> openAppDetailsForRestrictedSettings());
+        statusPanel.addView(statusSecondaryLink, secLp);
 
-        return card;
+        container.addView(statusPanel);
+
+        // 2. 显示调节面板（无嵌套卡片，1px 细线分隔）
+        LinearLayout displayPanel = UiKit.surfacePanel(this, theme);
+        displayPanel.addView(buildControlSegmentBlock(
+                "呈现方式",
+                Arrays.asList("原地覆盖", "对照标签", "已暂停"),
+                prefs.getDisplayMode().ordinal(),
+                idx -> {
+                    OverlayPrefs.DisplayMode mode = OverlayPrefs.DisplayMode.values()[idx];
+                    prefs.setDisplayMode(mode);
+                    AntigravityOverlayService.notifyConfigChanged();
+                    QuickControlNotification.sync(this);
+                    OverlayQuickTileService.requestRefresh(this);
+                    refreshControlTab();
+                },
+                ctrl -> modeControl = ctrl));
+        displayPanel.addView(UiKit.hairline(this, theme, 18));
+
+        displayPanel.addView(buildControlSegmentBlock(
+                "贴片主题",
+                Arrays.asList("跟随系统", "强制深色", "强制浅色"),
+                prefs.getThemeMode().ordinal(),
+                idx -> {
+                    prefs.setThemeMode(OverlayPrefs.ThemeMode.values()[idx]);
+                    AntigravityOverlayService.notifyConfigChanged();
+                    themeControl.setActiveIndex(idx);
+                },
+                ctrl -> themeControl = ctrl));
+        displayPanel.addView(UiKit.hairline(this, theme, 18));
+
+        displayPanel.addView(buildControlSegmentBlock(
+                "贴片字号",
+                Arrays.asList("紧凑", "标准", "偏大"),
+                prefs.getFontScale().ordinal(),
+                idx -> {
+                    OverlayPrefs.FontScale scale = OverlayPrefs.FontScale.values()[idx];
+                    prefs.setFontScale(scale);
+                    AntigravityOverlayService.notifyConfigChanged();
+                    fontScaleControl.setActiveIndex(idx);
+                    toast("贴片字号已设为：" + scale.getLabel());
+                },
+                ctrl -> fontScaleControl = ctrl));
+
+        container.addView(displayPanel);
+
+        // 3. 快捷入口面板
+        LinearLayout quickPanel = UiKit.surfacePanel(this, theme);
+        notifControlSwitch = new Switch(this);
+        quickPanel.addView(UiKit.settingSwitchRow(
+                this,
+                theme,
+                "通知栏常驻开关",
+                "左滑通知栏秒切暂停、对照与采集，无需切回助手",
+                notifControlSwitch));
+        quickPanel.addView(UiKit.hairline(this, theme, 18));
+        quickPanel.addView(UiKit.settingActionRow(
+                this,
+                theme,
+                "添加到控制中心磁贴",
+                "右滑控制中心一键开启或暂停汉化",
+                this::requestAddQuickTile));
+        container.addView(quickPanel);
+
+        scroll.addView(container);
+        return scroll;
+    }
+
+    private LinearLayout buildControlSegmentBlock(
+            String label,
+            List<String> options,
+            int activeIdx,
+            java.util.function.IntConsumer onSelect,
+            java.util.function.Consumer<UiKit.SegmentedControl> holder) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(theme.dp(18), theme.dp(14), theme.dp(18), theme.dp(14));
+
+        TextView title = UiKit.text(this, label, UiTheme.SP_BODY, theme.textPrimary, true, false);
+        title.setPadding(0, 0, 0, theme.dp(10));
+        block.addView(title);
+
+        UiKit.SegmentedControl control = UiKit.segmentedControl(this, theme, options, activeIdx, onSelect);
+        holder.accept(control);
+        block.addView(control.view, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return block;
+    }
+
+    // ==================== Tab 1: AI 补词 ====================
+
+    private View buildAiTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(theme.dp(20), theme.dp(6), theme.dp(20), theme.dp(20));
+
+        // 1. 采集开关
+        LinearLayout collectPanel = UiKit.surfacePanel(this, theme);
+        collectSwitch = new Switch(this);
+        collectPanel.addView(UiKit.settingSwitchRow(
+                this,
+                theme,
+                "漏词采集模式",
+                "浏览时自动捕获未译 UI 与超长单行说明，跳过 /命令名 与代码",
+                collectSwitch));
+        container.addView(collectPanel);
+
+        // 2. 2 步剪贴板 AI 闭环主面板
+        LinearLayout flowPanel = UiKit.surfacePanel(this, theme);
+        flowPanel.setPadding(theme.dp(18), theme.dp(18), theme.dp(18), theme.dp(12));
+
+        flowPanel.addView(UiKit.text(
+                this, "两步剪贴板补词", UiTheme.SP_HEADING, theme.textPrimary, true, false));
+
+        aiSummaryText = UiKit.text(this, "", UiTheme.SP_BODY, theme.textSecondary, false, true);
+        aiSummaryText.setLineSpacing(theme.dp(3), 1.0f);
+        aiSummaryText.setPadding(0, theme.dp(6), 0, theme.dp(16));
+        flowPanel.addView(aiSummaryText);
+
+        aiPrimaryBtn = UiKit.primaryButton(this, theme, "从剪贴板一键导入词库");
+        flowPanel.addView(aiPrimaryBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout secondaryRow = new LinearLayout(this);
+        secondaryRow.setOrientation(LinearLayout.HORIZONTAL);
+        secondaryRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams secRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        secRowLp.topMargin = theme.dp(6);
+        secondaryRow.setLayoutParams(secRowLp);
+
+        aiSecondaryLeft = UiKit.ghostTextButton(this, theme, "导出待填模板");
+        secondaryRow.addView(aiSecondaryLeft, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        View midDot = new View(this);
+        midDot.setBackgroundColor(theme.hairline);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                Math.max(1, Math.round(theme.density)), theme.dp(16));
+        secondaryRow.addView(midDot, divLp);
+
+        aiSecondaryRight = UiKit.ghostTextButton(this, theme, "使用说明");
+        secondaryRow.addView(aiSecondaryRight, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        flowPanel.addView(secondaryRow);
+        container.addView(flowPanel);
+
+        // 3. 待译漏词清单面板（1px 细线分隔条目，零嵌套卡片）
+        unmatchedPanel = UiKit.surfacePanel(this, theme);
+        container.addView(unmatchedPanel);
+
+        scroll.addView(container);
+        return scroll;
+    }
+
+    // ==================== Tab 2: 词库 ====================
+
+    private View buildGlossaryTab() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // 顶部 3 列统计概览（tabular-nums + 1px 细分隔线）
+        LinearLayout statsBar = new LinearLayout(this);
+        statsBar.setOrientation(LinearLayout.HORIZONTAL);
+        statsBar.setBackgroundColor(theme.bgSurface);
+        statsBar.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(12));
+
+        statBuiltInValue = addStatColumn(statsBar, "内置词条");
+        statsBar.addView(buildVerticalHairline());
+        statUserValue = addStatColumn(statsBar, "自定义 / AI 导入");
+        statsBar.addView(buildVerticalHairline());
+        statTemplateValue = addStatColumn(statsBar, "正则模板");
+        root.addView(statsBar);
+        root.addView(UiKit.hairline(this, theme, 0));
+
+        // 搜索栏与「全部 / 仅自定义」筛选条
+        LinearLayout filterBlock = new LinearLayout(this);
+        filterBlock.setOrientation(LinearLayout.VERTICAL);
+        filterBlock.setBackgroundColor(theme.bgSurface);
+        filterBlock.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(12));
+
+        LinearLayout searchBox = new LinearLayout(this);
+        searchBox.setOrientation(LinearLayout.HORIZONTAL);
+        searchBox.setGravity(Gravity.CENTER_VERTICAL);
+        searchBox.setMinimumHeight(theme.dp(44));
+        searchBox.setPadding(theme.dp(12), 0, theme.dp(6), 0);
+        searchBox.setBackground(UiKit.roundedShape(theme.bgMuted, theme.dp(12), Color.TRANSPARENT, 0));
+
+        ImageView searchIcon = new ImageView(this);
+        searchIcon.setImageResource(R.drawable.ic_search);
+        searchIcon.setColorFilter(theme.textSecondary);
+        int sIcon = theme.dp(18);
+        LinearLayout.LayoutParams sIconLp = new LinearLayout.LayoutParams(sIcon, sIcon);
+        sIconLp.rightMargin = theme.dp(8);
+        searchBox.addView(searchIcon, sIconLp);
+
+        glossarySearchInput = new EditText(this);
+        glossarySearchInput.setHint("搜索英文原文或中文译文");
+        glossarySearchInput.setText(searchQuery);
+        glossarySearchInput.setTextColor(theme.textPrimary);
+        glossarySearchInput.setHintTextColor(theme.textSecondary);
+        glossarySearchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, UiTheme.SP_BODY);
+        glossarySearchInput.setBackground(null);
+        glossarySearchInput.setSingleLine(true);
+        glossarySearchInput.setPadding(0, theme.dp(8), 0, theme.dp(8));
+        searchBox.addView(glossarySearchInput, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        glossarySearchClear = UiKit.text(this, "清除", UiTheme.SP_CAPTION, theme.textSecondary, true, false);
+        glossarySearchClear.setPadding(theme.dp(10), theme.dp(6), theme.dp(10), theme.dp(6));
+        glossarySearchClear.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
+        glossarySearchClear.setOnClickListener(v -> glossarySearchInput.setText(""));
+        searchBox.addView(glossarySearchClear);
+
+        filterBlock.addView(searchBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        glossaryFilterControl = UiKit.segmentedControl(
+                this,
+                theme,
+                Arrays.asList("全部词条", "仅自定义"),
+                onlyUserFilter ? 1 : 0,
+                idx -> {
+                    onlyUserFilter = (idx == 1);
+                    glossaryFilterControl.setActiveIndex(idx);
+                    refreshGlossaryList();
+                });
+        LinearLayout.LayoutParams filterLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        filterLp.topMargin = theme.dp(10);
+        filterBlock.addView(glossaryFilterControl.view, filterLp);
+
+        root.addView(filterBlock);
+        root.addView(UiKit.hairline(this, theme, 0));
+
+        // 全屏 60fps 复用双语词条 ListView（绝不放进 ScrollView）
+        FrameLayout listHost = new FrameLayout(this);
+        listHost.setBackgroundColor(theme.bgCanvas);
+
+        glossaryListView = new ListView(this);
+        glossaryListView.setDivider(new ColorDrawable(theme.hairline));
+        glossaryListView.setDividerHeight(Math.max(1, Math.round(theme.density)));
+        glossaryListView.setBackgroundColor(theme.bgSurface);
+        glossaryListView.setFooterDividersEnabled(false);
+
+        glossaryAdapter = new GlossaryAdapter();
+        glossaryListView.setAdapter(glossaryAdapter);
+        glossaryListView.setOnItemClickListener((parent, view, position, id) -> {
+            Map.Entry<String, String> entry = glossaryAdapter.getItemAt(position);
+            if (entry != null) {
+                showEditEntryDialog(entry.getKey(), entry.getValue(), false);
+            }
+        });
+        listHost.addView(glossaryListView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        glossaryEmptyView = UiKit.text(
+                this, "没有匹配的词条", UiTheme.SP_BODY, theme.textSecondary, false, false);
+        glossaryEmptyView.setGravity(Gravity.CENTER);
+        glossaryEmptyView.setPadding(theme.dp(24), theme.dp(40), theme.dp(24), theme.dp(40));
+        glossaryEmptyView.setVisibility(View.GONE);
+        listHost.addView(glossaryEmptyView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+
+        root.addView(listHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        glossarySearchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                searchQuery = s.toString();
+                glossarySearchClear.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
+                refreshGlossaryList();
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        });
+
+        return root;
+    }
+
+    private TextView addStatColumn(LinearLayout parent, String label) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+
+        TextView val = UiKit.text(this, "0", UiTheme.SP_HEADING, theme.textPrimary, true, true);
+        col.addView(val);
+
+        TextView cap = UiKit.text(this, label, UiTheme.SP_CAPTION, theme.textSecondary, false, false);
+        cap.setPadding(0, theme.dp(2), 0, 0);
+        col.addView(cap);
+
+        parent.addView(col, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return val;
+    }
+
+    private View buildVerticalHairline() {
+        View v = new View(this);
+        v.setBackgroundColor(theme.hairline);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                Math.max(1, Math.round(theme.density)), theme.dp(28));
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    // ==================== 状态刷新 ====================
+
+    private void refreshAllState() {
+        refreshControlTab();
+        refreshAiTab();
+        refreshGlossaryStatsAndList();
+    }
+
+    private void refreshControlTab() {
+        boolean enabled = OverlayPrefs.isAccessibilityServiceEnabled(this);
+        boolean running = AntigravityOverlayService.isServiceRunning();
+        OverlayPrefs.DisplayMode mode = prefs.getDisplayMode();
+
+        if (running && mode != OverlayPrefs.DisplayMode.PAUSED) {
+            statusDot.setBackground(UiKit.roundedShape(theme.okDot, theme.dp(5), Color.TRANSPARENT, 0));
+            statusHeadline.setText("无障碍服务运行中");
+            statusHeadline.setTextColor(theme.okFg);
+            statusDesc.setText("当前为「" + mode.getLabel() + "」模式，打开 Google Antigravity 自动生效。");
+            statusPrimaryBtn.setText("暂停汉化覆盖");
+            statusPrimaryBtn.setOnClickListener(v -> {
+                prefs.setDisplayMode(OverlayPrefs.DisplayMode.PAUSED);
+                AntigravityOverlayService.notifyConfigChanged();
+                QuickControlNotification.sync(this);
+                OverlayQuickTileService.requestRefresh(this);
+                refreshControlTab();
+            });
+            statusSecondaryLink.setVisibility(View.GONE);
+        } else if (running) {
+            statusDot.setBackground(UiKit.roundedShape(theme.warnDot, theme.dp(5), Color.TRANSPARENT, 0));
+            statusHeadline.setText("汉化已暂停");
+            statusHeadline.setTextColor(theme.warnFg);
+            statusDesc.setText("无障碍服务保持就绪，随时一键恢复「" + prefs.getLastActiveMode().getLabel() + "」。");
+            statusPrimaryBtn.setText("恢复汉化覆盖");
+            statusPrimaryBtn.setOnClickListener(v -> {
+                prefs.togglePause();
+                AntigravityOverlayService.notifyConfigChanged();
+                QuickControlNotification.sync(this);
+                OverlayQuickTileService.requestRefresh(this);
+                refreshControlTab();
+            });
+            statusSecondaryLink.setVisibility(View.GONE);
+        } else if (enabled) {
+            statusDot.setBackground(UiKit.roundedShape(theme.warnDot, theme.dp(5), Color.TRANSPARENT, 0));
+            statusHeadline.setText("正在连接系统服务");
+            statusHeadline.setTextColor(theme.warnFg);
+            statusDesc.setText("若长时间未就绪，请在系统无障碍设置中关闭后重新开启。");
+            statusPrimaryBtn.setText("打开无障碍设置");
+            statusPrimaryBtn.setOnClickListener(v -> openAccessibilitySettings());
+            statusSecondaryLink.setVisibility(View.GONE);
+        } else {
+            statusDot.setBackground(UiKit.roundedShape(theme.warnDot, theme.dp(5), Color.TRANSPARENT, 0));
+            statusHeadline.setText("无障碍服务未开启");
+            statusHeadline.setTextColor(theme.warnFg);
+            statusDesc.setText("开启后将在零网络权限下离线汉化 Google Antigravity 原生界面。");
+            statusPrimaryBtn.setText("前往开启无障碍服务");
+            statusPrimaryBtn.setOnClickListener(v -> openAccessibilitySettings());
+            statusSecondaryLink.setVisibility(View.VISIBLE);
+        }
+
+        modeControl.setActiveIndex(mode.ordinal());
+        themeControl.setActiveIndex(prefs.getThemeMode().ordinal());
+        fontScaleControl.setActiveIndex(prefs.getFontScale().ordinal());
+        refreshNotifSwitch();
+    }
+
+    private void refreshNotifSwitch() {
+        boolean checked = prefs.isNotificationControlEnabled()
+                && QuickControlNotification.hasNotificationPermission(this);
+        notifControlSwitch.setOnCheckedChangeListener(null);
+        notifControlSwitch.setChecked(checked);
+        notifControlSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isChecked) {
+                prefs.setNotificationControlEnabled(true);
+                if (!QuickControlNotification.hasNotificationPermission(this)) {
+                    requestPermissions(
+                            new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                            REQ_POST_NOTIF);
+                } else {
+                    QuickControlNotification.sync(this);
+                    toast("已开启通知栏常驻开关");
+                }
+            } else {
+                prefs.setNotificationControlEnabled(false);
+                QuickControlNotification.cancel(this);
+                toast("已关闭通知栏常驻开关");
+            }
+        });
+    }
+
+    private void refreshAiTab() {
+        collectSwitch.setOnCheckedChangeListener(null);
+        collectSwitch.setChecked(prefs.isCollectUnmatched());
+        collectSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            prefs.setCollectUnmatched(isChecked);
+            AntigravityOverlayService.notifyConfigChanged();
+            QuickControlNotification.sync(this);
+        });
+
+        List<String> items = store.getCollector().getCandidates();
+        int count = items.size();
+
+        // 更新底栏角标文字（仅在 >0 时显示克制计数）
+        navLabels[TAB_AI].setText(count > 0 ? "AI 补词 · " + count : "AI 补词");
+
+        if (count > 0) {
+            aiSummaryText.setText(String.format(
+                    Locale.CHINA,
+                    "已收录 %d 条待译词条。发给 AI 批量翻译后，复制回复即可一键合并导入。",
+                    count));
+            aiPrimaryBtn.setText(String.format(
+                    Locale.CHINA, "复制 %d 条指令并打开 Antigravity", count));
+            aiPrimaryBtn.setOnClickListener(v -> copyAiPrompt(true));
+
+            aiSecondaryLeft.setText("仅复制指令");
+            aiSecondaryLeft.setOnClickListener(v -> copyAiPrompt(false));
+            aiSecondaryRight.setText("从剪贴板导入");
+            aiSecondaryRight.setOnClickListener(v -> importFromClipboard());
+        } else {
+            aiSummaryText.setText("当前暂无漏词。若已复制 AI 回复的 JSON，可直接点击下方导入合并。");
+            aiPrimaryBtn.setText("从剪贴板一键导入词库");
+            aiPrimaryBtn.setOnClickListener(v -> importFromClipboard());
+
+            aiSecondaryLeft.setText("导出待填模板");
+            aiSecondaryLeft.setOnClickListener(v -> launchCreateJson(
+                    REQ_EXPORT_UNMATCHED, "antigravity_unmatched_terms.json"));
+            aiSecondaryRight.setText("使用说明");
+            aiSecondaryRight.setOnClickListener(v -> showHelpDialog());
+        }
+
+        unmatchedPanel.removeAllViews();
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(theme.dp(18), theme.dp(14), theme.dp(14), theme.dp(10));
+        headerRow.addView(
+                UiKit.text(this, "待译漏词清单", UiTheme.SP_HEADING, theme.textPrimary, true, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        headerRow.addView(UiKit.text(
+                this,
+                String.format(Locale.CHINA, "%d 条", count),
+                UiTheme.SP_CAPTION,
+                theme.textSecondary,
+                false,
+                true));
+        unmatchedPanel.addView(headerRow);
+
+        if (items.isEmpty()) {
+            TextView empty = UiKit.text(
+                    this,
+                    "打开上方「漏词采集模式」并在 Antigravity 中浏览一遍未汉化的页面，新词条会自动出现在这里。",
+                    UiTheme.SP_BODY,
+                    theme.textSecondary,
+                    false,
+                    false);
+            empty.setLineSpacing(theme.dp(3), 1.0f);
+            empty.setPadding(theme.dp(18), theme.dp(6), theme.dp(18), theme.dp(18));
+            unmatchedPanel.addView(empty);
+            return;
+        }
+
+        int maxShown = Math.min(items.size(), 60);
+        for (int i = 0; i < maxShown; i++) {
+            unmatchedPanel.addView(UiKit.hairline(this, theme, 18));
+            final String term = items.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(theme.dp(50));
+            row.setPadding(theme.dp(18), theme.dp(12), theme.dp(14), theme.dp(12));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setBackground(UiKit.rippleRounded(
+                    Color.TRANSPARENT, theme.rippleOnSurface, theme.dp(8), Color.TRANSPARENT, 0));
+            row.setOnClickListener(v -> showUnmatchedActionDialog(term));
+
+            TextView tv = UiKit.text(this, term, UiTheme.SP_BODY, theme.textPrimary, false, false);
+            tv.setLineSpacing(theme.dp(2), 1.0f);
+            row.addView(tv, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            ImageView chevron = new ImageView(this);
+            chevron.setImageResource(R.drawable.ic_chevron_right);
+            chevron.setColorFilter(theme.textSecondary);
+            int iconSize = theme.dp(18);
+            row.addView(chevron, new LinearLayout.LayoutParams(iconSize, iconSize));
+
+            unmatchedPanel.addView(row);
+        }
+
+        if (items.size() > maxShown) {
+            unmatchedPanel.addView(UiKit.hairline(this, theme, 18));
+            TextView more = UiKit.text(
+                    this,
+                    String.format(Locale.CHINA, "其余 %d 条未展开，复制 AI 翻译指令时会自动包含全部词条。", items.size() - maxShown),
+                    UiTheme.SP_CAPTION,
+                    theme.textSecondary,
+                    false,
+                    true);
+            more.setPadding(theme.dp(18), theme.dp(12), theme.dp(18), theme.dp(14));
+            unmatchedPanel.addView(more);
+        }
+    }
+
+    private void refreshGlossaryStatsAndList() {
+        DictionaryEngine engine = store.getEngine();
+        statBuiltInValue.setText(String.valueOf(engine.getBuiltInCount()));
+        statUserValue.setText(String.valueOf(engine.getUserCount()));
+        statTemplateValue.setText(String.valueOf(engine.getTemplateCount()));
+        refreshGlossaryList();
+    }
+
+    private void refreshGlossaryList() {
+        DictionaryEngine engine = store.getEngine();
+        LinkedHashMap<String, String> source = onlyUserFilter
+                ? new LinkedHashMap<>(engine.getUserDisplayEntries())
+                : engine.getMergedDisplayEntries();
+        String q = searchQuery.trim().toLowerCase(Locale.ROOT);
+        List<Map.Entry<String, String>> filtered = new ArrayList<>();
+        for (Map.Entry<String, String> e : source.entrySet()) {
+            if (q.isEmpty()
+                    || e.getKey().toLowerCase(Locale.ROOT).contains(q)
+                    || e.getValue().toLowerCase(Locale.ROOT).contains(q)) {
+                filtered.add(e);
+            }
+        }
+        glossaryAdapter.submit(filtered, engine);
+        glossaryEmptyView.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
+        glossaryEmptyView.setText(onlyUserFilter && q.isEmpty()
+                ? "还没有自定义或 AI 导入词条"
+                : "没有匹配的词条");
+    }
+
+    // ==================== 菜单与弹窗 ====================
+
+    private void showOverflowMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        Menu m = menu.getMenu();
+        if (activeTab == TAB_AI) {
+            m.add(0, 1, 0, "导出待填 JSON 文件");
+            m.add(0, 2, 1, "清空漏词清单");
+        } else if (activeTab == TAB_GLOSSARY) {
+            m.add(0, 3, 0, "导入 JSON 词库");
+            m.add(0, 4, 1, "导出词库备份");
+            m.add(0, 5, 2, "重置自定义覆盖");
+        } else {
+            m.add(0, 3, 0, "导入 JSON 词库");
+            m.add(0, 4, 1, "导出词库备份");
+        }
+        m.add(0, 6, 9, "受限设置与使用说明");
+
+        menu.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1:
+                    launchCreateJson(REQ_EXPORT_UNMATCHED, "antigravity_unmatched_terms.json");
+                    return true;
+                case 2:
+                    confirmClearUnmatched();
+                    return true;
+                case 3:
+                    launchOpenJson(REQ_IMPORT_GLOSSARY);
+                    return true;
+                case 4:
+                    launchCreateJson(REQ_EXPORT_GLOSSARY, "antigravity_glossary_zh_cn_backup.json");
+                    return true;
+                case 5:
+                    confirmResetUserGlossary();
+                    return true;
+                case 6:
+                    showHelpDialog();
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        menu.show();
+    }
+
+    private void showHelpDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("受限设置与使用说明")
+                .setMessage(
+                        "Android 14+ 解除「受限设置」：\n"
+                                + "1. 先点「前往开启无障碍服务」尝试点一次；\n"
+                                + "2. 进入本应用详情页 → 右上角 ⋮ → 允许受限设置 → 验证锁屏密码；\n"
+                                + "3. 回到无障碍设置开启「反重力汉化助手」。\n\n"
+                                + "两步 AI 补词：\n"
+                                + "开启漏词采集逛一遍新界面，在「AI 补词」页复制指令发给 Antigravity，复制回复后一键导入即可。\n\n"
+                                + "隐私声明：\n"
+                                + "本应用保持零网络权限、零悬浮窗与存储权限，仅包含纯本地通知快捷开关权限。")
+                .setPositiveButton("知道了", null)
+                .setNeutralButton("前往应用详情页", (d, w) -> openAppDetailsForRestrictedSettings())
+                .show();
+    }
+
+    private void openAccessibilitySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (RuntimeException e) {
+            toast("请手动前往系统设置 → 无障碍");
+        }
+    }
+
+    private void openAppDetailsForRestrictedSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+            toast("点击右上角菜单 → 允许受限设置");
+        } catch (RuntimeException e) {
+            toast("无法打开应用详情页");
+        }
     }
 
     private void requestAddQuickTile() {
         StatusBarManager sbm = getSystemService(StatusBarManager.class);
         if (sbm == null) {
-            toast("当前系统不支持自动添加，请下拉控制中心手动编辑添加「反重力汉化」");
+            toast("请下拉控制中心手动编辑添加「反重力汉化」");
             return;
         }
         try {
@@ -334,9 +1027,9 @@ public final class MainActivity extends Activity {
                         if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
                             toast("已添加「反重力汉化」磁贴到控制中心");
                         } else if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
-                            toast("磁贴已在控制中心，右滑下拉即可一键开启/暂停");
+                            toast("磁贴已在控制中心，右滑下拉即可一键开关");
                         } else if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED) {
-                            toast("已取消添加，也可随时在控制中心编辑页手动添加");
+                            toast("已取消添加，也可随时在控制中心手动添加");
                         } else {
                             toast("请下拉控制中心手动添加「反重力汉化」磁贴");
                         }
@@ -346,362 +1039,31 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private View buildModeAndThemeCard() {
-        LinearLayout card = createCard();
-        card.addView(createSectionTitle("显示模式与主题匹配"));
-
-        card.addView(createMutedLabel("汉化呈现方式（通知栏可秒切，控制中心磁贴一键开启/暂停）"));
-
-        modeButtons.clear();
-        LinearLayout modeRow = new LinearLayout(this);
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < OverlayPrefs.DisplayMode.values().length; i++) {
-            OverlayPrefs.DisplayMode mode = OverlayPrefs.DisplayMode.values()[i];
-            Button btn = createSegmentButton(mode.getLabel());
-            btn.setTag(mode);
-            btn.setOnClickListener(v -> {
-                prefs.setDisplayMode(mode);
-                AntigravityOverlayService.notifyConfigChanged();
-                QuickControlNotification.sync(this);
-                OverlayQuickTileService.requestRefresh(this);
-                refreshSegmentStates();
-                toast("已切换为：" + mode.getLabel());
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i < OverlayPrefs.DisplayMode.values().length - 1) {
-                lp.rightMargin = dp(6);
-            }
-            modeRow.addView(btn, lp);
-            modeButtons.add(btn);
-        }
-        card.addView(modeRow);
-
-        TextView themeLabel = createMutedLabel("贴片深浅色主题（若原应用与系统主题不同可手动指定）");
-        themeLabel.setPadding(0, dp(14), 0, dp(6));
-        card.addView(themeLabel);
-
-        themeButtons.clear();
-        LinearLayout themeRow = new LinearLayout(this);
-        themeRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < OverlayPrefs.ThemeMode.values().length; i++) {
-            OverlayPrefs.ThemeMode mode = OverlayPrefs.ThemeMode.values()[i];
-            Button btn = createSegmentButton(mode.getLabel());
-            btn.setTag(mode);
-            btn.setOnClickListener(v -> {
-                prefs.setThemeMode(mode);
-                AntigravityOverlayService.notifyConfigChanged();
-                refreshSegmentStates();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i < OverlayPrefs.ThemeMode.values().length - 1) {
-                lp.rightMargin = dp(6);
-            }
-            themeRow.addView(btn, lp);
-            themeButtons.add(btn);
-        }
-        card.addView(themeRow);
-
-        View divider = new View(this);
-        divider.setBackgroundColor(colorCardBorder);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
-        divLp.topMargin = dp(14);
-        divLp.bottomMargin = dp(10);
-        card.addView(divider, divLp);
-
-        LinearLayout switchRow = new LinearLayout(this);
-        switchRow.setOrientation(LinearLayout.HORIZONTAL);
-        switchRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        TextView swTitle = new TextView(this);
-        swTitle.setText("漏词采集模式");
-        swTitle.setTextColor(colorTextPrimary);
-        swTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        swTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        textCol.addView(swTitle);
-        TextView swDesc = new TextView(this);
-        swDesc.setText("浏览时自动收集未翻译的界面英文和技能说明（最长 120 字符，跳过 /命令名 与代码）");
-        swDesc.setTextColor(colorTextSecondary);
-        swDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        textCol.addView(swDesc);
-        switchRow.addView(textCol, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        collectSwitch = new Switch(this);
-        switchRow.addView(collectSwitch);
-        card.addView(switchRow);
-
-        return card;
-    }
-
-    private View buildUnmatchedCard() {
-        LinearLayout card = createCard();
-        card.addView(createSectionTitle("已采集漏词（交给 AI 批量翻译）"));
-
-        TextView guide = createMutedLabel(
-                "不懂英文无需手动翻译：① 复制 AI 翻译指令发给 Antigravity → ② 复制 AI 回复的 JSON 后一键导入合并。");
-        card.addView(guide);
-
-        unmatchedCountView = new TextView(this);
-        unmatchedCountView.setTextColor(colorTextSecondary);
-        unmatchedCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        unmatchedCountView.setPadding(0, 0, 0, dp(10));
-        card.addView(unmatchedCountView);
-
-        LinearLayout step1Row = new LinearLayout(this);
-        step1Row.setOrientation(LinearLayout.HORIZONTAL);
-
-        Button copyPromptBtn = createPrimaryButton("① 复制 AI 翻译指令");
-        copyPromptBtn.setOnClickListener(v -> copyAiPrompt(false));
-        step1Row.addView(copyPromptBtn, weightedParams(1f, 8));
-
-        Button copyAndOpenBtn = createOutlineButton("复制并去 Antigravity");
-        copyAndOpenBtn.setOnClickListener(v -> copyAiPrompt(true));
-        step1Row.addView(copyAndOpenBtn, weightedParams(1f, 0));
-        card.addView(step1Row);
-
-        Button importClipBtn = createPrimaryButton("② 从剪贴板一键导入词库");
-        LinearLayout.LayoutParams importLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        importLp.topMargin = dp(8);
-        importClipBtn.setOnClickListener(v -> importFromClipboard());
-        card.addView(importClipBtn, importLp);
-
-        LinearLayout subActions = new LinearLayout(this);
-        subActions.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(8);
-        subActions.setLayoutParams(subLp);
-
-        Button exportTplBtn = createOutlineButton("导出待填文件");
-        exportTplBtn.setOnClickListener(v -> launchCreateJson(
-                REQ_EXPORT_UNMATCHED, "antigravity_unmatched_terms.json"));
-        subActions.addView(exportTplBtn, weightedParams(1f, 8));
-
-        Button clearBtn = createOutlineButton("清空清单");
-        clearBtn.setOnClickListener(v -> confirmClearUnmatched());
-        subActions.addView(clearBtn, weightedParams(0.8f, 0));
-        card.addView(subActions);
-
-        unmatchedListContainer = new LinearLayout(this);
-        unmatchedListContainer.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        listLp.topMargin = dp(10);
-        unmatchedListContainer.setLayoutParams(listLp);
-        card.addView(unmatchedListContainer);
-
-        return card;
-    }
-
-    private View buildGlossaryCard() {
-        LinearLayout card = createCard();
-        card.addView(createSectionTitle("离线精准词库管理"));
-
-        statsView = new TextView(this);
-        statsView.setTextColor(colorTextSecondary);
-        statsView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        statsView.setPadding(0, 0, 0, dp(12));
-        card.addView(statsView);
-
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        Button browseBtn = createPrimaryButton("搜索与浏览词库");
-        browseBtn.setOnClickListener(v -> showGlossaryBrowserDialog());
-        row1.addView(browseBtn, weightedParams(1.2f, 8));
-
-        Button addBtn = createOutlineButton("手动新增");
-        addBtn.setOnClickListener(v -> showEditEntryDialog("", "", false));
-        row1.addView(addBtn, weightedParams(0.8f, 0));
-        card.addView(row1);
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams row2Lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        row2Lp.topMargin = dp(8);
-        row2.setLayoutParams(row2Lp);
-
-        Button importBtn = createOutlineButton("导入 JSON");
-        importBtn.setOnClickListener(v -> launchOpenJson(REQ_IMPORT_GLOSSARY));
-        row2.addView(importBtn, weightedParams(1f, 6));
-
-        Button exportBtn = createOutlineButton("导出备份");
-        exportBtn.setOnClickListener(v -> launchCreateJson(
-                REQ_EXPORT_GLOSSARY, "antigravity_glossary_zh_cn_backup.json"));
-        row2.addView(exportBtn, weightedParams(1f, 6));
-
-        Button resetBtn = createOutlineButton("重置覆盖");
-        resetBtn.setOnClickListener(v -> confirmResetUserGlossary());
-        row2.addView(resetBtn, weightedParams(1f, 0));
-        card.addView(row2);
-
-        return card;
-    }
-
-    private View buildHelpCard() {
-        LinearLayout card = createCard();
-        card.addView(createSectionTitle("使用提示"));
-
-        TextView help = new TextView(this);
-        help.setTextColor(colorTextSecondary);
-        help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.6f);
-        help.setLineSpacing(dp(3), 1.0f);
-        help.setText(
-                "1. 快捷开关：开启上方「通知栏常驻快捷开关」后，左滑通知栏即可免切 App 秒暂停/恢复/切对照/开采集；也可点击「一键添加到控制中心磁贴」在右滑控制中心一键开关。\n"
-                        + "2. 无缝升级：v1.1.0 与旧版使用相同签名，覆盖安装后无需卸载、无需重解受限设置。\n"
-                        + "3. 遇到新版英文：开采集逛一遍页面 → 点「复制并去 Antigravity」发送 → 复制 AI 回复的 JSON → 回助手点「从剪贴板一键导入词库」。\n"
-                        + "4. 隐私说明：本应用仍为 0 网络权限，所有词库、采集数据与通知控制全部仅在本机离线运行。");
-        card.addView(help);
-        return card;
-    }
-
-    private void refreshState() {
-        boolean enabled = OverlayPrefs.isAccessibilityServiceEnabled(this);
-        boolean running = AntigravityOverlayService.isServiceRunning();
-
-        if (running) {
-            statusTitle.setText("● 无障碍汉化服务运行中");
-            statusTitle.setTextColor(colorSuccessText);
-            statusDesc.setText("打开 Google Antigravity 原版 App 即可自动生效，切离后自动隐藏。");
-            statusDesc.setTextColor(colorSuccessText);
-            statusCard.setBackground(roundBg(colorSuccessBg, 14, colorSuccessText, 0));
-        } else if (enabled) {
-            statusTitle.setText("● 服务已启用，正在连接系统...");
-            statusTitle.setTextColor(colorWarnText);
-            statusDesc.setText("如长时间未连接，请在系统无障碍设置中关闭再重新开启本服务。");
-            statusDesc.setTextColor(colorWarnText);
-            statusCard.setBackground(roundBg(colorWarnBg, 14, colorWarnText, 0));
-        } else {
-            statusTitle.setText("○ 无障碍汉化服务尚未开启");
-            statusTitle.setTextColor(colorWarnText);
-            statusDesc.setText("请先解除受限设置（如需），并在系统无障碍设置中启用「反重力汉化助手」。");
-            statusDesc.setTextColor(colorWarnText);
-            statusCard.setBackground(roundBg(colorWarnBg, 14, colorWarnText, 0));
-        }
-
-        refreshNotifSwitch();
-        refreshSegmentStates();
-
-        collectSwitch.setOnCheckedChangeListener(null);
-        collectSwitch.setChecked(prefs.isCollectUnmatched());
-        collectSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            prefs.setCollectUnmatched(isChecked);
-            AntigravityOverlayService.notifyConfigChanged();
-            QuickControlNotification.sync(this);
-        });
-
-        DictionaryEngine engine = store.getEngine();
-        statsView.setText(String.format(
-                Locale.CHINA,
-                "内置词条：%d 条  ·  自定义覆盖/AI 导入：%d 条  ·  正则模板：%d 条",
-                engine.getBuiltInCount(),
-                engine.getUserCount(),
-                engine.getTemplateCount()));
-
-        refreshUnmatchedList();
-    }
-
-    private void refreshNotifSwitch() {
-        boolean checked = prefs.isNotificationControlEnabled()
-                && QuickControlNotification.hasNotificationPermission(this);
-        notifControlSwitch.setOnCheckedChangeListener(null);
-        notifControlSwitch.setChecked(checked);
-        notifControlSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            if (isChecked) {
-                if (!QuickControlNotification.hasNotificationPermission(this)) {
-                    prefs.setNotificationControlEnabled(true);
-                    requestPermissions(
-                            new String[]{Manifest.permission.POST_NOTIFICATIONS},
-                            REQ_POST_NOTIF);
-                } else {
-                    prefs.setNotificationControlEnabled(true);
-                    QuickControlNotification.sync(this);
-                    toast("已开启通知栏常驻快捷开关");
-                }
-            } else {
-                prefs.setNotificationControlEnabled(false);
-                QuickControlNotification.cancel(this);
-                toast("已关闭通知栏快捷开关卡片");
-            }
-        });
-    }
-
-    private void refreshSegmentStates() {
-        OverlayPrefs.DisplayMode activeMode = prefs.getDisplayMode();
-        for (Button btn : modeButtons) {
-            styleSegmentButton(btn, btn.getTag() == activeMode);
-        }
-        OverlayPrefs.ThemeMode activeTheme = prefs.getThemeMode();
-        for (Button btn : themeButtons) {
-            styleSegmentButton(btn, btn.getTag() == activeTheme);
-        }
-    }
-
-    private void refreshUnmatchedList() {
-        unmatchedListContainer.removeAllViews();
-        List<String> items = store.getCollector().getCandidates();
-        unmatchedCountView.setText(items.isEmpty()
-                ? "当前暂无待译漏词。可从通知栏或上方打开「漏词采集模式」逛一遍界面。"
-                : String.format(Locale.CHINA, "已收录 %d 条待译漏词（点「① 复制 AI 翻译指令」批量处理；点单条可忽略噪声）：", items.size()));
-
-        int maxShown = Math.min(items.size(), 50);
-        for (int i = 0; i < maxShown; i++) {
-            final String term = items.get(i);
-            TextView row = new TextView(this);
-            row.setText(term);
-            row.setTextColor(colorTextPrimary);
-            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            row.setPadding(dp(12), dp(9), dp(12), dp(9));
-            row.setBackground(roundBg(isDarkUi ? Color.parseColor("#242A35") : Color.parseColor("#F1F5F9"),
-                    10, colorCardBorder, 1));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = dp(6);
-            row.setLayoutParams(lp);
-            row.setOnClickListener(v -> showUnmatchedActionDialog(term));
-            unmatchedListContainer.addView(row);
-        }
-        if (items.size() > maxShown) {
-            TextView more = new TextView(this);
-            more.setText("还有 " + (items.size() - maxShown) + " 条未展开，点击上方「① 复制 AI 翻译指令」会包含全部词条。");
-            more.setTextColor(colorTextSecondary);
-            more.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            more.setPadding(0, dp(4), 0, 0);
-            unmatchedListContainer.addView(more);
-        }
-    }
-
     private void showUnmatchedActionDialog(String term) {
         new AlertDialog.Builder(this)
                 .setTitle("处理此项漏词")
-                .setMessage(term + "\n\n大多数情况下无需手动操作，直接点上方「① 复制 AI 翻译指令」交给 AI 批量过滤并翻译即可。")
+                .setMessage(term + "\n\n大多数情况下无需逐条处理，直接使用上方「两步剪贴板补词」让 AI 批量过滤并翻译即可。")
                 .setPositiveButton("忽略此项（非界面噪声）", (d, w) -> {
                     store.getCollector().ignore(term);
                     store.saveCollector();
-                    refreshUnmatchedList();
+                    refreshAiTab();
                     QuickControlNotification.sync(this);
                     toast("已忽略，后续不再采集");
                 })
                 .setNeutralButton("仅删除", (d, w) -> {
                     store.getCollector().remove(term);
                     store.saveCollector();
-                    refreshUnmatchedList();
+                    refreshAiTab();
                     QuickControlNotification.sync(this);
                 })
-                .setNegativeButton("手动填译文（高级）", (d, w) -> showEditEntryDialog(term, "", true))
+                .setNegativeButton("手动填译文", (d, w) -> showEditEntryDialog(term, "", true))
                 .show();
     }
 
     private void copyAiPrompt(boolean openAntigravity) {
         List<String> items = store.getCollector().getCandidates();
         if (items.isEmpty()) {
-            toast("当前还没有采集到漏词，请先打开「漏词采集模式」逛一遍原应用");
+            toast("当前暂无待译漏词，请先开启「漏词采集模式」");
             return;
         }
         String prompt = store.getCollector().buildAiPrompt();
@@ -755,25 +1117,25 @@ public final class MainActivity extends Activity {
         }
 
         StringBuilder preview = new StringBuilder();
-        preview.append("共识别到 ").append(parsed.getExact().size()).append(" 条翻译词条，预览前几项：\n\n");
+        preview.append("共识别到 ").append(parsed.getExact().size()).append(" 条翻译词条：\n\n");
         int shown = 0;
         for (Map.Entry<String, String> entry : parsed.getExact().entrySet()) {
             if (shown >= 6) {
-                preview.append("... 其余 ").append(parsed.getExact().size() - shown).append(" 条\n");
+                preview.append("… 其余 ").append(parsed.getExact().size() - shown).append(" 条\n");
                 break;
             }
-            preview.append("• ").append(entry.getKey()).append("  →  ").append(entry.getValue()).append('\n');
+            preview.append("· ").append(entry.getKey()).append("  →  ").append(entry.getValue()).append('\n');
             shown++;
         }
 
         new AlertDialog.Builder(this)
                 .setTitle("确认合并导入词库")
                 .setMessage(preview.toString().trim())
-                .setPositiveButton("一键合并并生效", (d, w) -> {
+                .setPositiveButton("合并并立即生效", (d, w) -> {
                     int count = store.importGlossaryJson(extractedJson, true);
-                    refreshState();
+                    refreshAllState();
                     QuickControlNotification.sync(this);
-                    toast("导入成功！已合并 " + count + " 条译文并即时生效");
+                    toast("导入成功，已合并 " + count + " 条译文");
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -782,7 +1144,7 @@ public final class MainActivity extends Activity {
     private void showEditEntryDialog(String initialEn, String initialZh, boolean fromUnmatched) {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(20), dp(12), dp(20), dp(4));
+        layout.setPadding(theme.dp(20), theme.dp(12), theme.dp(20), theme.dp(4));
 
         EditText enInput = new EditText(this);
         enInput.setHint("英文原文（例如：Review Changes）");
@@ -796,11 +1158,11 @@ public final class MainActivity extends Activity {
         zhInput.setSingleLine(true);
         LinearLayout.LayoutParams zhLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        zhLp.topMargin = dp(10);
+        zhLp.topMargin = theme.dp(10);
         layout.addView(zhInput, zhLp);
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle(fromUnmatched ? "手动补充翻译（高级）" : (initialEn.isEmpty() ? "新增词条" : "编辑/覆盖词条"))
+                .setTitle(fromUnmatched ? "手动补充翻译" : (initialEn.isEmpty() ? "新增词条" : "编辑 / 覆盖词条"))
                 .setView(layout)
                 .setPositiveButton("保存并生效", (d, w) -> {
                     String en = enInput.getText().toString().trim();
@@ -810,7 +1172,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     store.upsertUserEntry(en, zh);
-                    refreshState();
+                    refreshAllState();
                     QuickControlNotification.sync(this);
                     toast("已保存：" + en + " → " + zh);
                 })
@@ -819,84 +1181,11 @@ public final class MainActivity extends Activity {
         if (!initialEn.isEmpty() && store.getEngine().isUserOverride(initialEn)) {
             builder.setNeutralButton("删除覆盖", (d, w) -> {
                 store.removeUserEntry(initialEn);
-                refreshState();
+                refreshAllState();
                 toast("已移除自定义覆盖");
             });
         }
         builder.show();
-    }
-
-    private void showGlossaryBrowserDialog() {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(dp(16), dp(12), dp(16), dp(8));
-
-        EditText searchInput = new EditText(this);
-        searchInput.setHint("输入英文或中文关键词筛选...");
-        searchInput.setSingleLine(true);
-        container.addView(searchInput);
-
-        ListView listView = new ListView(this);
-        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
-        lvLp.topMargin = dp(8);
-        container.addView(listView, lvLp);
-
-        DictionaryEngine engine = store.getEngine();
-        LinkedHashMap<String, String> merged = engine.getMergedDisplayEntries();
-        List<Map.Entry<String, String>> allEntries = new ArrayList<>(merged.entrySet());
-        List<Map.Entry<String, String>> filtered = new ArrayList<>(allEntries);
-        List<String> displayRows = new ArrayList<>();
-        for (Map.Entry<String, String> e : filtered) {
-            String tag = engine.isUserOverride(e.getKey()) ? " [自定义]" : "";
-            displayRows.add(e.getKey() + "  →  " + e.getValue() + tag);
-        }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_list_item_1, displayRows);
-        listView.setAdapter(adapter);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("浏览词库（共 " + allEntries.size() + " 条，点击编辑）")
-                .setView(container)
-                .setNegativeButton("关闭", null)
-                .create();
-
-        searchInput.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-                String q = s.toString().trim().toLowerCase(Locale.ROOT);
-                filtered.clear();
-                displayRows.clear();
-                for (Map.Entry<String, String> e : allEntries) {
-                    if (q.isEmpty()
-                            || e.getKey().toLowerCase(Locale.ROOT).contains(q)
-                            || e.getValue().toLowerCase(Locale.ROOT).contains(q)) {
-                        filtered.add(e);
-                        String tag = engine.isUserOverride(e.getKey()) ? " [自定义]" : "";
-                        displayRows.add(e.getKey() + "  →  " + e.getValue() + tag);
-                    }
-                }
-                adapter.notifyDataSetChanged();
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-            }
-        });
-
-        listView.setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= 0 && position < filtered.size()) {
-                Map.Entry<String, String> selected = filtered.get(position);
-                dialog.dismiss();
-                showEditEntryDialog(selected.getKey(), selected.getValue(), false);
-            }
-        });
-
-        dialog.show();
     }
 
     private void confirmClearUnmatched() {
@@ -906,11 +1195,11 @@ public final class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("清空漏词清单")
-                .setMessage("确认清空所有已采集的漏词记录？（不会删除已导入或已保存的正式词条）")
+                .setMessage("确认清空所有待译漏词记录？（不会删除已导入或已保存的词条）")
                 .setPositiveButton("清空", (d, w) -> {
                     store.getCollector().clearCandidates();
                     store.saveCollector();
-                    refreshUnmatchedList();
+                    refreshAiTab();
                     QuickControlNotification.sync(this);
                     toast("已清空漏词清单");
                 })
@@ -928,7 +1217,7 @@ public final class MainActivity extends Activity {
                 .setMessage("将移除全部自定义及 AI 导入词条，仅保留内置词库。")
                 .setPositiveButton("重置", (d, w) -> {
                     store.resetUserGlossary();
-                    refreshState();
+                    refreshAllState();
                     toast("已恢复内置默认词库");
                 })
                 .setNegativeButton("取消", null)
@@ -984,7 +1273,7 @@ public final class MainActivity extends Activity {
             String json = GlossaryStore.readStream(is);
             new AlertDialog.Builder(this)
                     .setTitle("选择导入方式")
-                    .setMessage("「合并导入」会保留现有自定义词条并覆盖同名项；「覆盖导入」会替换当前全部自定义词条。")
+                    .setMessage("「合并导入」保留现有自定义词条并覆盖同名项；「覆盖导入」替换当前全部自定义词条。")
                     .setPositiveButton("合并导入", (d, w) -> runImport(json, true))
                     .setNeutralButton("覆盖导入", (d, w) -> runImport(json, false))
                     .setNegativeButton("取消", null)
@@ -997,7 +1286,7 @@ public final class MainActivity extends Activity {
     private void runImport(String json, boolean merge) {
         try {
             int count = store.importGlossaryJson(json, merge);
-            refreshState();
+            refreshAllState();
             QuickControlNotification.sync(this);
             toast("导入成功，共更新 " + count + " 条精确词条");
         } catch (RuntimeException e) {
@@ -1019,110 +1308,100 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private LinearLayout createCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        card.setBackground(roundBg(colorCard, 14, colorCardBorder, 1));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
-        card.setLayoutParams(lp);
-        return card;
-    }
-
-    private TextView createSectionTitle(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(colorTextPrimary);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(0, 0, 0, dp(6));
-        return tv;
-    }
-
-    private TextView createMutedLabel(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(colorTextSecondary);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
-        tv.setPadding(0, 0, 0, dp(6));
-        return tv;
-    }
-
-    private Button createPrimaryButton(String text) {
-        Button btn = new Button(this);
-        btn.setText(text);
-        btn.setAllCaps(false);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        btn.setTextColor(Color.WHITE);
-        btn.setMinHeight(dp(42));
-        btn.setMinimumHeight(dp(42));
-        btn.setBackground(roundBg(colorAccent, 10, Color.TRANSPARENT, 0));
-        return btn;
-    }
-
-    private Button createOutlineButton(String text) {
-        Button btn = new Button(this);
-        btn.setText(text);
-        btn.setAllCaps(false);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        btn.setTextColor(colorTextPrimary);
-        btn.setMinHeight(dp(42));
-        btn.setMinimumHeight(dp(42));
-        btn.setBackground(roundBg(isDarkUi ? Color.parseColor("#232833") : Color.parseColor("#F8FAFC"),
-                10, colorCardBorder, 1));
-        return btn;
-    }
-
-    private Button createSegmentButton(String text) {
-        Button btn = new Button(this);
-        btn.setText(text);
-        btn.setAllCaps(false);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        btn.setMinHeight(dp(38));
-        btn.setMinimumHeight(dp(38));
-        btn.setPadding(dp(4), dp(4), dp(4), dp(4));
-        return btn;
-    }
-
-    private void styleSegmentButton(Button btn, boolean selected) {
-        if (selected) {
-            btn.setTextColor(Color.WHITE);
-            btn.setTypeface(Typeface.DEFAULT_BOLD);
-            btn.setBackground(roundBg(colorAccent, 10, Color.TRANSPARENT, 0));
-        } else {
-            btn.setTextColor(colorTextPrimary);
-            btn.setTypeface(Typeface.DEFAULT);
-            btn.setBackground(roundBg(isDarkUi ? Color.parseColor("#232833") : Color.parseColor("#F1F5F9"),
-                    10, colorCardBorder, 1));
-        }
-    }
-
-    private GradientDrawable roundBg(int fillColor, int radiusDp, int strokeColor, int strokeDp) {
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(fillColor);
-        gd.setCornerRadius(dp(radiusDp));
-        if (strokeDp > 0 && strokeColor != Color.TRANSPARENT) {
-            gd.setStroke(dp(strokeDp), strokeColor);
-        }
-        return gd;
-    }
-
-    private LinearLayout.LayoutParams weightedParams(float weight, int rightMarginDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, weight);
-        if (rightMarginDp > 0) {
-            lp.rightMargin = dp(rightMarginDp);
-        }
-        return lp;
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
     private void toast(String msg) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    // ==================== 60fps 复用词库列表适配器 ====================
+
+    private final class GlossaryAdapter extends BaseAdapter {
+        private final List<Map.Entry<String, String>> data = new ArrayList<>();
+        private DictionaryEngine engineRef;
+
+        void submit(List<Map.Entry<String, String>> entries, DictionaryEngine engine) {
+            data.clear();
+            data.addAll(entries);
+            engineRef = engine;
+            notifyDataSetChanged();
+        }
+
+        Map.Entry<String, String> getItemAt(int position) {
+            return (position >= 0 && position < data.size()) ? data.get(position) : null;
+        }
+
+        @Override
+        public int getCount() {
+            return data.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return getItemAt(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            ViewHolder holder;
+            if (convertView == null) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setMinimumHeight(theme.dp(60));
+                row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(12));
+                row.setBackground(UiKit.rippleRounded(
+                        theme.bgSurface, theme.rippleOnSurface, 0, Color.TRANSPARENT, 0));
+
+                LinearLayout topRow = new LinearLayout(MainActivity.this);
+                topRow.setOrientation(LinearLayout.HORIZONTAL);
+                topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                TextView enView = UiKit.text(MainActivity.this, "", UiTheme.SP_BODY, theme.textPrimary, true, false);
+                enView.setMaxLines(2);
+                enView.setEllipsize(TextUtils.TruncateAt.END);
+                topRow.addView(enView, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView tagView = UiKit.text(MainActivity.this, "自定义", UiTheme.SP_CAPTION, theme.okFg, true, false);
+                tagView.setPadding(theme.dp(10), 0, 0, 0);
+                topRow.addView(tagView);
+
+                TextView zhView = UiKit.text(MainActivity.this, "", UiTheme.SP_BODY, theme.textSecondary, false, false);
+                zhView.setPadding(0, theme.dp(3), 0, 0);
+                zhView.setMaxLines(2);
+                zhView.setEllipsize(TextUtils.TruncateAt.END);
+
+                row.addView(topRow);
+                row.addView(zhView);
+
+                holder = new ViewHolder(enView, zhView, tagView);
+                row.setTag(holder);
+                convertView = row;
+            } else {
+                holder = (ViewHolder) convertView.getTag();
+            }
+
+            Map.Entry<String, String> entry = data.get(position);
+            holder.enView.setText(entry.getKey());
+            holder.zhView.setText(entry.getValue());
+            boolean isCustom = (engineRef != null && engineRef.isUserOverride(entry.getKey()));
+            holder.tagView.setVisibility(isCustom ? View.VISIBLE : View.GONE);
+            return convertView;
+        }
+    }
+
+    private static final class ViewHolder {
+        final TextView enView;
+        final TextView zhView;
+        final TextView tagView;
+
+        ViewHolder(TextView enView, TextView zhView, TextView tagView) {
+            this.enView = enView;
+            this.zhView = zhView;
+            this.tagView = tagView;
+        }
     }
 }

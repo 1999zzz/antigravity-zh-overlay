@@ -356,7 +356,7 @@ public final class AntigravityOverlayService extends AccessibilityService {
                     items);
         }
 
-        overlayView.setFrame(items, mode, isDark);
+        overlayView.setFrame(items, mode, isDark, prefs.getFontScale().getFactor());
         if (collectorDirty) {
             mainHandler.removeCallbacks(flushCollectorRunnable);
             mainHandler.postDelayed(flushCollectorRunnable, COLLECTOR_FLUSH_DELAY_MS);

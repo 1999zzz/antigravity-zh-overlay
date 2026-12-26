@@ -65,16 +65,17 @@ public final class OverlayCanvasView extends View {
     private List<OverlayItem> items = new ArrayList<>();
     private OverlayPrefs.DisplayMode displayMode = OverlayPrefs.DisplayMode.PATCH;
     private boolean darkTheme = true;
+    private float fontScale = 1.0f;
 
     public OverlayCanvasView(Context context) {
         super(context);
         this.density = context.getResources().getDisplayMetrics().density;
         this.expandHPx = 4f * density;
         this.expandVPx = 1.5f * density;
-        this.maxCornerPx = 6f * density;
+        this.maxCornerPx = 7f * density;
         this.patchTextPadPx = 2f * density;
-        this.tagPadHPx = 5f * density;
-        this.tagPadVPx = 2f * density;
+        this.tagPadHPx = 6f * density;
+        this.tagPadVPx = 2.5f * density;
         this.tagMarginPx = 2f * density;
         this.minPatchTextPx = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, 9.5f, context.getResources().getDisplayMetrics());
@@ -90,9 +91,18 @@ public final class OverlayCanvasView extends View {
     }
 
     public void setFrame(List<OverlayItem> newItems, OverlayPrefs.DisplayMode mode, boolean isDark) {
+        setFrame(newItems, mode, isDark, 1.0f);
+    }
+
+    public void setFrame(
+            List<OverlayItem> newItems,
+            OverlayPrefs.DisplayMode mode,
+            boolean isDark,
+            float fontScale) {
         this.items = (newItems == null) ? new ArrayList<>() : new ArrayList<>(newItems);
         this.displayMode = (mode == null) ? OverlayPrefs.DisplayMode.PATCH : mode;
         this.darkTheme = isDark;
+        this.fontScale = Math.max(0.80f, Math.min(1.25f, fontScale));
         invalidate();
     }
 
@@ -147,7 +157,7 @@ public final class OverlayCanvasView extends View {
                 continue;
             }
 
-            float radius = Math.min(maxCornerPx, height / 4f);
+            float radius = Math.min(maxCornerPx, height / 3.5f);
             tempRect.set(left, top, right, bottom);
             canvas.drawRoundRect(tempRect, radius, radius, fillPaint);
 
@@ -182,8 +192,10 @@ public final class OverlayCanvasView extends View {
             float clipLeft,
             float clipRight,
             float clipBottom) {
-        float upperSize = Math.min(maxPatchTextPx, Math.max(minPatchTextPx, height * 0.58f));
-        float fittedSize = fitSingleLineTextSize(text, availW, minPatchTextPx, upperSize);
+        float scaledMin = minPatchTextPx * Math.min(1.0f, fontScale);
+        float scaledMax = maxPatchTextPx * fontScale;
+        float upperSize = Math.min(scaledMax, Math.max(scaledMin, height * 0.58f * fontScale));
+        float fittedSize = fitSingleLineTextSize(text, availW, scaledMin, upperSize);
         textPaint.setTextSize(fittedSize);
 
         CharSequence drawn = TextUtils.ellipsize(text, textPaint, availW, TextUtils.TruncateAt.END);
@@ -209,11 +221,12 @@ public final class OverlayCanvasView extends View {
             int viewH) {
         int layoutWidth = Math.max(12, Math.round(availW));
         float maxAvailH = Math.min(height + 4f * density, viewH - top);
-        float size = Math.min(maxPatchTextPx * 0.90f, maxPatchTextPx);
+        float scaledMin = minPatchTextPx * Math.min(1.0f, fontScale);
+        float size = maxPatchTextPx * 0.90f * fontScale;
         StaticLayout layout = buildStaticLayout(text, layoutWidth, size);
-        while (size > minPatchTextPx && layout.getHeight() > maxAvailH - 2f * density) {
+        while (size > scaledMin && layout.getHeight() > maxAvailH - 2f * density) {
             size -= 0.75f * density;
-            layout = buildStaticLayout(text, layoutWidth, Math.max(minPatchTextPx, size));
+            layout = buildStaticLayout(text, layoutWidth, Math.max(scaledMin, size));
         }
 
         float offsetY = top + Math.max(1f * density, (height - layout.getHeight()) / 2f);
@@ -249,16 +262,18 @@ public final class OverlayCanvasView extends View {
     }
 
     private void drawTagMode(Canvas canvas, int viewW, int viewH) {
+        // 对照标签同步为「建筑纸墨极简风」：浅色用墨黑胶囊白字，深色用瓷白胶囊墨字。
         if (darkTheme) {
-            fillPaint.setColor(Color.parseColor("#EB24344D"));
-            strokePaint.setColor(Color.parseColor("#CC7AA2F7"));
-            textPaint.setColor(Color.parseColor("#F1F5FF"));
+            fillPaint.setColor(Color.parseColor("#F2F2F2EE"));
+            strokePaint.setColor(Color.parseColor("#22000000"));
+            textPaint.setColor(Color.parseColor("#FF141413"));
         } else {
-            fillPaint.setColor(Color.parseColor("#EC1D4ED8"));
-            strokePaint.setColor(Color.parseColor("#55FFFFFF"));
-            textPaint.setColor(Color.WHITE);
+            fillPaint.setColor(Color.parseColor("#F2141413"));
+            strokePaint.setColor(Color.parseColor("#22FFFFFF"));
+            textPaint.setColor(Color.parseColor("#FFF7F7F5"));
         }
-        textPaint.setTextSize(tagTextPx);
+        float tagScale = Math.max(0.90f, Math.min(1.10f, fontScale));
+        textPaint.setTextSize(tagTextPx * tagScale);
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float lineHeight = fm.descent - fm.ascent;
         float tagHeight = lineHeight + tagPadVPx * 2f;

@@ -10,7 +10,7 @@ BUILD_DIR="${ROOT_DIR}/build"
 DIST_DIR="${ROOT_DIR}/dist"
 KEYSTORE_DIR="${ROOT_DIR}/keystore"
 KEYSTORE_FILE="${KEYSTORE_DIR}/antigravity-zh-overlay.p12"
-OUT_APK="${DIST_DIR}/AntigravityZhOverlay-v1.2.0.apk"
+OUT_APK="${DIST_DIR}/AntigravityZhOverlay-v1.3.0.apk"
 
 echo "==> [1/7] 清理构建目录"
 rm -rf "${BUILD_DIR}"
