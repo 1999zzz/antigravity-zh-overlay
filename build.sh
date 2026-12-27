@@ -9,7 +9,7 @@ ANDROID_JAR="${SDK_ROOT}/platforms/android-35/android.jar"
 BUILD_DIR="${ROOT_DIR}/build"
 DIST_DIR="${ROOT_DIR}/dist"
 KEYSTORE_DIR="${ROOT_DIR}/keystore"
-KEYSTORE_FILE="${KEYSTORE_DIR}/antigravity-zh-overlay.p12"
+KEYSTORE_FILE="${ANTIGRAVITY_KEYSTORE_FILE:-${KEYSTORE_DIR}/antigravity-zh-overlay.p12}"
 OUT_APK="${DIST_DIR}/AntigravityZhOverlay-v1.4.0.apk"
 # 既有发布证书指纹：签名后强制校验，防止误用新密钥导致无法覆盖升级。
 EXPECTED_CERT_SHA256="1120a3fa736c186f0a9c220148aa918b83def3ed4de8a520bd8f40c8aac6186d"
@@ -83,7 +83,7 @@ PY
 echo "==> [7/7] APK 签名（v1/v2/v3）与签名校验"
 if [[ ! -f "${KEYSTORE_FILE}" ]]; then
   # 绝不自动生成新密钥：新证书会导致用户无法覆盖升级旧版。
-  echo "错误：缺少发布签名文件 ${KEYSTORE_FILE}，请放入既有 antigravity-zh-overlay.p12 后重试。" >&2
+  echo "错误：缺少发布签名文件 ${KEYSTORE_FILE}，请放入既有 antigravity-zh-overlay.p12 或通过 ANTIGRAVITY_KEYSTORE_FILE 指定路径后重试。" >&2
   exit 1
 fi
 
