@@ -20,12 +20,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import io.antigravity.zhoverlay.core.DictionaryEngine;
+import io.antigravity.zhoverlay.core.ForegroundPolicy;
 import io.antigravity.zhoverlay.core.SafetyFilter;
 
 /**
- * 核心无障碍汉化服务：仅监听 com.google.android.apps.antigravity，
+ * 核心无障碍汉化服务：仅翻译 com.google.android.apps.antigravity，
  * 通过 TYPE_ACCESSIBILITY_OVERLAY 在零网络权限下绘制精准中文覆盖层。
  * v1.1.0 修复弹窗全屏透明蒙层误遮挡底层与 isShowingHintText() 兼容性，并同步通知栏快捷卡片。
+ * v1.4.0 取消 packageNames 限制以感知前台切换：切出 Antigravity 后立即/最迟约 400ms 隐藏译文；
+ * 对其他应用只读取包名，不遍历其节点。
  */
 public final class AntigravityOverlayService extends AccessibilityService {
     private static final int MAX_DEPTH = 36;
@@ -33,12 +36,18 @@ public final class AntigravityOverlayService extends AccessibilityService {
     private static final long CONTENT_DEBOUNCE_MS = 55L;
     private static final long SCROLL_SETTLE_MS = 120L;
     private static final long COLLECTOR_FLUSH_DELAY_MS = 4000L;
+    /** 贴片可见期间的前台复检周期。 */
+    private static final long FOREGROUND_WATCH_MS = 400L;
+    /** 窗口位置变化（手势动画）后等待稳定再重扫的延迟。 */
+    private static final long MOTION_SETTLE_MS = 150L;
 
     private static volatile AntigravityOverlayService activeInstance;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final int[] overlayOrigin = new int[2];
+    /** 上次成功绘制时 Antigravity 顶层窗口的屏幕坐标，用于识别手势动画导致的位移。 */
+    private final Rect lastTargetBounds = new Rect();
 
     private OverlayPrefs prefs;
     private GlossaryStore store;
@@ -47,8 +56,10 @@ public final class AntigravityOverlayService extends AccessibilityService {
     private boolean overlayAttached = false;
     private boolean scrollingSettling = false;
     private boolean collectorDirty = false;
+    private boolean foregroundWatching = false;
 
     private final Runnable scanRunnable = this::performScan;
+    private final Runnable foregroundWatchRunnable = this::checkForegroundTick;
     private final Runnable flushCollectorRunnable = () -> {
         if (collectorDirty && store != null) {
             collectorDirty = false;
@@ -73,7 +84,7 @@ public final class AntigravityOverlayService extends AccessibilityService {
             OverlayQuickTileService.requestRefresh(svc);
             OverlayPrefs.DisplayMode mode = svc.prefs.getDisplayMode();
             if (mode == OverlayPrefs.DisplayMode.PAUSED) {
-                svc.clearOverlay();
+                svc.hideNow();
             } else {
                 svc.scheduleScan(0L);
             }
@@ -102,31 +113,57 @@ public final class AntigravityOverlayService extends AccessibilityService {
         int eventType = event.getEventType();
         CharSequence pkgCs = event.getPackageName();
         String pkg = pkgCs == null ? "" : pkgCs.toString();
+        boolean fromTarget = OverlayPrefs.TARGET_PACKAGE.equals(pkg);
+
+        // v1.4.0 隐私护栏：服务不再限定 packageNames，非目标应用的内容/滚动事件仅凭包名直接丢弃，
+        // 绝不读取其节点或文字。
+        if (!fromTarget
+                && (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                || eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED)) {
+            return;
+        }
 
         if (prefs.getDisplayMode() == OverlayPrefs.DisplayMode.PAUSED) {
-            clearOverlay();
+            hideNow();
             return;
         }
 
         if (eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            if (OverlayPrefs.TARGET_PACKAGE.equals(pkg)) {
-                scrollingSettling = true;
-                clearOverlay();
-                mainHandler.removeCallbacks(scanRunnable);
-                mainHandler.postDelayed(scanRunnable, SCROLL_SETTLE_MS);
-            }
+            scrollingSettling = true;
+            clearOverlay();
+            mainHandler.removeCallbacks(scanRunnable);
+            mainHandler.postDelayed(scanRunnable, SCROLL_SETTLE_MS);
             return;
         }
 
-        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                || eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             scrollingSettling = false;
+            // 其他应用（桌面、最近任务、别的 App）切到前台：立即判定，不是 Antigravity 就当场隐藏。
+            if (!fromTarget && overlayHasContent()
+                    && quickVerdict(null) != ForegroundPolicy.Verdict.TARGET) {
+                hideNow();
+            }
             scheduleScan(CONTENT_DEBOUNCE_MS);
             return;
         }
 
-        if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-                && OverlayPrefs.TARGET_PACKAGE.equals(pkg)) {
+        if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            scrollingSettling = false;
+            if (overlayHasContent()) {
+                Rect bounds = new Rect();
+                ForegroundPolicy.Verdict verdict = quickVerdict(bounds);
+                if (verdict != ForegroundPolicy.Verdict.TARGET || targetBoundsMoved(bounds)) {
+                    // 手势返回桌面/进入多任务时窗口位置先变化：先清空，待动画稳定后再确认是否重画。
+                    hideNow();
+                    scheduleScan(MOTION_SETTLE_MS);
+                    return;
+                }
+            }
+            scheduleScan(CONTENT_DEBOUNCE_MS);
+            return;
+        }
+
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && fromTarget) {
             if (!scrollingSettling) {
                 scheduleScan(CONTENT_DEBOUNCE_MS);
             }
@@ -135,12 +172,13 @@ public final class AntigravityOverlayService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
-        clearOverlay();
+        hideNow();
     }
 
     @Override
     public void onDestroy() {
         activeInstance = null;
+        foregroundWatching = false;
         mainHandler.removeCallbacksAndMessages(null);
         if (collectorDirty && store != null) {
             collectorDirty = false;
@@ -195,6 +233,135 @@ public final class AntigravityOverlayService extends AccessibilityService {
         }
     }
 
+    /** 立即隐藏译文并停止前台复检。 */
+    private void hideNow() {
+        clearOverlay();
+        stopForegroundWatch();
+    }
+
+    private boolean overlayHasContent() {
+        return overlayView != null && overlayView.hasContent();
+    }
+
+    private AccessibilityNodeInfo safeGetRoot(AccessibilityWindowInfo win) {
+        if (win == null) {
+            return null;
+        }
+        try {
+            return win.getRoot();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private AccessibilityNodeInfo safeGetActiveRoot() {
+        try {
+            return getRootInActiveWindow();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 轻量前台判定：只读取窗口列表与顶层应用窗口根节点的包名，不遍历任何子节点。
+     *
+     * @param outTargetBounds 非空且判定为 TARGET 时写入 Antigravity 顶层窗口坐标
+     */
+    private ForegroundPolicy.Verdict quickVerdict(Rect outTargetBounds) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        long screenArea = Math.max(1L, (long) dm.widthPixels * dm.heightPixels);
+        String myPkg = getPackageName();
+        List<ForegroundPolicy.WindowSnapshot> snaps = new ArrayList<>();
+
+        List<AccessibilityWindowInfo> windows;
+        try {
+            windows = getWindows();
+        } catch (RuntimeException e) {
+            windows = null;
+        }
+        if (windows == null || windows.isEmpty()) {
+            // 部分 ROM 不返回窗口列表时退回活动窗口判定。
+            AccessibilityNodeInfo root = safeGetActiveRoot();
+            String rootPkg = (root == null || root.getPackageName() == null)
+                    ? null : root.getPackageName().toString();
+            snaps.add(new ForegroundPolicy.WindowSnapshot(
+                    ForegroundPolicy.TYPE_APPLICATION, rootPkg, screenArea));
+            ForegroundPolicy.Verdict v = ForegroundPolicy.decide(
+                    snaps, screenArea, OverlayPrefs.TARGET_PACKAGE, myPkg);
+            if (v == ForegroundPolicy.Verdict.TARGET && outTargetBounds != null && root != null) {
+                root.getBoundsInScreen(outTargetBounds);
+            }
+            return v;
+        }
+
+        List<AccessibilityWindowInfo> sorted = new ArrayList<>(windows);
+        Collections.sort(sorted, Comparator.comparingInt(AccessibilityWindowInfo::getLayer).reversed());
+        for (AccessibilityWindowInfo win : sorted) {
+            Rect winRect = new Rect();
+            win.getBoundsInScreen(winRect);
+            long area = winRect.isEmpty() ? 0L : (long) winRect.width() * winRect.height();
+            int type = win.getType();
+            if (type != AccessibilityWindowInfo.TYPE_APPLICATION) {
+                snaps.add(new ForegroundPolicy.WindowSnapshot(type, null, area));
+                continue;
+            }
+            if (area <= 0L) {
+                continue;
+            }
+            AccessibilityNodeInfo root = safeGetRoot(win);
+            String rootPkg = (root == null || root.getPackageName() == null)
+                    ? null : root.getPackageName().toString();
+            snaps.add(new ForegroundPolicy.WindowSnapshot(type, rootPkg, area));
+            if (outTargetBounds != null && OverlayPrefs.TARGET_PACKAGE.equals(rootPkg)) {
+                outTargetBounds.set(winRect);
+            }
+            // 判定只取决于最上层的应用窗口，无需再读取下层窗口。
+            break;
+        }
+        return ForegroundPolicy.decide(snaps, screenArea, OverlayPrefs.TARGET_PACKAGE, myPkg);
+    }
+
+    private boolean targetBoundsMoved(Rect currentBounds) {
+        return !lastTargetBounds.isEmpty()
+                && currentBounds != null
+                && !currentBounds.isEmpty()
+                && !lastTargetBounds.equals(currentBounds);
+    }
+
+    private void startForegroundWatch() {
+        if (foregroundWatching) {
+            return;
+        }
+        foregroundWatching = true;
+        mainHandler.postDelayed(foregroundWatchRunnable, FOREGROUND_WATCH_MS);
+    }
+
+    private void stopForegroundWatch() {
+        foregroundWatching = false;
+        mainHandler.removeCallbacks(foregroundWatchRunnable);
+    }
+
+    /** 贴片可见期间的前台复检：兜底处理系统未及时派发窗口事件、或手势动画只移动画面的情况。 */
+    private void checkForegroundTick() {
+        if (!foregroundWatching) {
+            return;
+        }
+        if (!overlayHasContent() || prefs == null
+                || prefs.getDisplayMode() == OverlayPrefs.DisplayMode.PAUSED) {
+            foregroundWatching = false;
+            return;
+        }
+        Rect bounds = new Rect();
+        ForegroundPolicy.Verdict verdict = quickVerdict(bounds);
+        if (verdict != ForegroundPolicy.Verdict.TARGET || targetBoundsMoved(bounds)) {
+            hideNow();
+            // 若只是动画结束后仍停留在 Antigravity，稍后重扫会自动恢复贴片。
+            scheduleScan(MOTION_SETTLE_MS);
+            return;
+        }
+        mainHandler.postDelayed(foregroundWatchRunnable, FOREGROUND_WATCH_MS);
+    }
+
     private void scheduleScan(long delayMs) {
         mainHandler.removeCallbacks(scanRunnable);
         mainHandler.postDelayed(scanRunnable, delayMs);
@@ -210,7 +377,14 @@ public final class AntigravityOverlayService extends AccessibilityService {
         }
         OverlayPrefs.DisplayMode mode = prefs.getDisplayMode();
         if (mode == OverlayPrefs.DisplayMode.PAUSED) {
-            overlayView.clear();
+            hideNow();
+            return;
+        }
+
+        // v1.4.0 前台闸门：顶层应用不是 Antigravity（含根节点不可读、本助手、大面积系统面板）一律隐藏。
+        Rect targetBounds = new Rect();
+        if (quickVerdict(targetBounds) != ForegroundPolicy.Verdict.TARGET) {
+            hideNow();
             return;
         }
 
@@ -231,7 +405,12 @@ public final class AntigravityOverlayService extends AccessibilityService {
         List<Rect> acceptedScreenRects = new ArrayList<>();
         List<Rect> occluders = new ArrayList<>();
 
-        List<AccessibilityWindowInfo> windows = getWindows();
+        List<AccessibilityWindowInfo> windows;
+        try {
+            windows = getWindows();
+        } catch (RuntimeException e) {
+            windows = null;
+        }
         if (windows != null && !windows.isEmpty()) {
             List<AccessibilityWindowInfo> sorted = new ArrayList<>(windows);
             Collections.sort(sorted, Comparator.comparingInt(AccessibilityWindowInfo::getLayer).reversed());
@@ -254,7 +433,7 @@ public final class AntigravityOverlayService extends AccessibilityService {
 
                 // 若系统通知栏/快捷面板等遮挡屏幕大部分区域，立即隐藏译文。
                 if (type == AccessibilityWindowInfo.TYPE_SYSTEM && winArea > screenArea * 0.40) {
-                    overlayView.clear();
+                    hideNow();
                     return;
                 }
                 if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
@@ -265,19 +444,24 @@ public final class AntigravityOverlayService extends AccessibilityService {
                     continue;
                 }
 
-                AccessibilityNodeInfo root = win.getRoot();
+                AccessibilityNodeInfo root = safeGetRoot(win);
                 if (root == null) {
+                    if (!topAppChecked) {
+                        // 顶层应用窗口不可读，视为外部应用，避免翻译被其压住的 Antigravity。
+                        hideNow();
+                        return;
+                    }
                     continue;
                 }
                 String rootPkg = root.getPackageName() == null ? "" : root.getPackageName().toString();
                 if (myPkg.equals(rootPkg)) {
-                    overlayView.clear();
+                    hideNow();
                     return;
                 }
                 if (!topAppChecked) {
                     topAppChecked = true;
                     if (!OverlayPrefs.TARGET_PACKAGE.equals(rootPkg)) {
-                        overlayView.clear();
+                        hideNow();
                         return;
                     }
                 }
@@ -325,14 +509,14 @@ public final class AntigravityOverlayService extends AccessibilityService {
             }
 
             if (!foundTargetApp) {
-                overlayView.clear();
+                hideNow();
                 return;
             }
         } else {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
+            AccessibilityNodeInfo root = safeGetActiveRoot();
             if (root == null || root.getPackageName() == null
                     || !OverlayPrefs.TARGET_PACKAGE.equals(root.getPackageName().toString())) {
-                overlayView.clear();
+                hideNow();
                 return;
             }
             int[] nodeCounter = new int[1];
@@ -357,6 +541,12 @@ public final class AntigravityOverlayService extends AccessibilityService {
         }
 
         overlayView.setFrame(items, mode, isDark, prefs.getFontScale().getFactor());
+        lastTargetBounds.set(targetBounds);
+        if (overlayView.hasContent()) {
+            startForegroundWatch();
+        } else {
+            stopForegroundWatch();
+        }
         if (collectorDirty) {
             mainHandler.removeCallbacks(flushCollectorRunnable);
             mainHandler.postDelayed(flushCollectorRunnable, COLLECTOR_FLUSH_DELAY_MS);

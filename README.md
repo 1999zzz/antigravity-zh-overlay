@@ -2,8 +2,12 @@
 
 专为 **Android 14+ 未 Root 手机** 打造的 Google Antigravity 原生 App（`com.google.android.apps.antigravity`）**无侵入离线汉化插件**，并附带覆盖云端 **Remote Agents** 与电脑端 **Remote Control** 的全局简体中文 AI 输出规则包。
 
-## 核心特点（v1.3.1）
+## 核心特点（v1.4.0）
 
+- **切出 Antigravity 后自动隐藏译文（v1.4.0 新增）**：
+  - 上滑回桌面、打开最近任务或切到其他应用时，贴片立即消失（部分系统手势动画最迟约 0.4 秒）；切回后自动恢复；
+  - 无障碍服务改为感知前台应用切换：**对其他应用仅读取包名，不读取、不遍历其任何界面内容**，权限清单不变。
+- **通知栏大按钮（v1.4.0 新增）**：收起状态即可一次点中整行「暂停/恢复汉化」；展开后为「暂停/恢复」「采集」两个大按钮，带 500ms 防连点；点击通知空白处打开助手。「切对照/切贴片」移至 App 内与控制中心磁贴。
 - **启动兼容性加固与内置崩溃自检页（v1.3.1 新增）**：
   - 保留纸墨极简自适应桌面图标与单色主题图标，同时补齐标准 `mipmap-xxxhdpi` PNG 回退图标并清理全部矢量图标写法；
   - 延迟应用系统栏明暗适配、字体懒加载与图标安全兜底，彻底规避部分定制 ROM 启动期兼容性闪退；
@@ -15,17 +19,17 @@
 - **贴片字号档位调节**：支持 **紧凑 / 标准 / 偏大** 三档贴片与对照标签字号缩放，即时生效。
 - **不修改官方 APK 本体**：完整保留 Google Play 原版签名、Google 账号 OAuth 登录、FCM 推送与商店自动更新。
 - **零网络权限（100% 物理离线）**：绝不声明 `INTERNET`、`ACCESS_NETWORK_STATE`、`SYSTEM_ALERT_WINDOW`、存储或截屏权限；仅使用 1 项可选的纯本地 `POST_NOTIFICATIONS` 权限用于在通知栏展示静音快捷开关卡片。
-- **免切回 App 快捷控制**：左侧通知栏常驻静音卡片（暂停/恢复、切对照/切贴片、开/关采集）+ 右侧控制中心二态磁贴（一键添加）。
+- **免切回 App 快捷控制**：左侧通知栏常驻静音大按钮卡片（暂停/恢复、开/关采集）+ 右侧控制中心二态磁贴（一键添加）。
 - **592 条精准词库 + 43 条模板 + 双向前缀匹配**：无论 Jetpack Compose 传回 200–980 字符的完整技能原文还是 `...` 截断句都能秒中，扫描上限 `1800` 可见节点确保底部 `5/5 steps` 与 `Orchestrator ...` 完整汉化。
 
 ---
 
 ## 一、下载与安装（支持无缝覆盖升级）
 
-- **手机一键直链下载（v1.3.1）**：[AntigravityZhOverlay-v1.3.1.apk](https://github.com/1999zzz/antigravity-zh-overlay/raw/main/releases/AntigravityZhOverlay-v1.3.1.apk)
+- **手机一键直链下载（v1.4.0）**：[AntigravityZhOverlay-v1.4.0.apk](https://github.com/1999zzz/antigravity-zh-overlay/raw/main/releases/AntigravityZhOverlay-v1.4.0.apk)
 - **Releases 版本说明页面**：[GitHub Releases](https://github.com/1999zzz/antigravity-zh-overlay/releases)
 
-- 沿用与 v1.0.0–v1.3.0 相同的本地签名证书：**直接覆盖安装即可升级，无需卸载旧版，无需重新解锁受限设置**。
+- 沿用与 v1.0.0–v1.3.1 相同的本地签名证书：**直接覆盖安装即可升级，无需卸载旧版，无需重新解锁受限设置**。
 - 无需卸载或改动 Google Play 原版 Google Antigravity。
 
 ---

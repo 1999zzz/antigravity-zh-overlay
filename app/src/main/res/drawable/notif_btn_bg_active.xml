@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知按钮：深色强调底（已暂停需恢复、采集开启等高亮状态）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@android:color/system_accent1_600" />
+    <corners android:radius="22dp" />
+</shape>

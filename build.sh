@@ -10,7 +10,9 @@ BUILD_DIR="${ROOT_DIR}/build"
 DIST_DIR="${ROOT_DIR}/dist"
 KEYSTORE_DIR="${ROOT_DIR}/keystore"
 KEYSTORE_FILE="${KEYSTORE_DIR}/antigravity-zh-overlay.p12"
-OUT_APK="${DIST_DIR}/AntigravityZhOverlay-v1.3.1.apk"
+OUT_APK="${DIST_DIR}/AntigravityZhOverlay-v1.4.0.apk"
+# 既有发布证书指纹：签名后强制校验，防止误用新密钥导致无法覆盖升级。
+EXPECTED_CERT_SHA256="1120a3fa736c186f0a9c220148aa918b83def3ed4de8a520bd8f40c8aac6186d"
 
 echo "==> [1/7] 清理构建目录"
 rm -rf "${BUILD_DIR}"
@@ -80,16 +82,9 @@ PY
 
 echo "==> [7/7] APK 签名（v1/v2/v3）与签名校验"
 if [[ ! -f "${KEYSTORE_FILE}" ]]; then
-  keytool -genkeypair \
-    -storetype PKCS12 \
-    -keystore "${KEYSTORE_FILE}" \
-    -storepass android \
-    -keypass android \
-    -alias antigravity_zh \
-    -keyalg RSA \
-    -keysize 2048 \
-    -validity 10000 \
-    -dname "CN=AntigravityZhOverlay, OU=Offline, O=Community, C=CN" >/dev/null 2>&1
+  # 绝不自动生成新密钥：新证书会导致用户无法覆盖升级旧版。
+  echo "错误：缺少发布签名文件 ${KEYSTORE_FILE}，请放入既有 antigravity-zh-overlay.p12 后重试。" >&2
+  exit 1
 fi
 
 "${BUILD_TOOLS}/apksigner" sign \
@@ -105,5 +100,14 @@ fi
   "${BUILD_DIR}/aligned.apk"
 
 "${BUILD_TOOLS}/apksigner" verify --verbose "${OUT_APK}"
+
+ACTUAL_CERT_SHA256="$("${BUILD_TOOLS}/apksigner" verify --print-certs "${OUT_APK}" \
+  | sed -n 's/.*certificate SHA-256 digest: //p' | head -n1 | tr -d '[:space:]')"
+if [[ "${ACTUAL_CERT_SHA256}" != "${EXPECTED_CERT_SHA256}" ]]; then
+  echo "错误：签名证书 SHA-256 不匹配（实际 ${ACTUAL_CERT_SHA256}），已中止发布。" >&2
+  rm -f "${OUT_APK}"
+  exit 1
+fi
+echo "==> 证书指纹校验通过: ${ACTUAL_CERT_SHA256}"
 
 echo "==> 构建完成: ${OUT_APK} ($(du -h "${OUT_APK}" | cut -f1))"

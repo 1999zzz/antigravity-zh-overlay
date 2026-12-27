@@ -113,6 +113,11 @@ public final class OverlayCanvasView extends View {
         }
     }
 
+    /** 当前帧是否有可见贴片（暂停模式视为无内容），用于驱动前台复检心跳。 */
+    public boolean hasContent() {
+        return !items.isEmpty() && displayMode != OverlayPrefs.DisplayMode.PAUSED;
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);

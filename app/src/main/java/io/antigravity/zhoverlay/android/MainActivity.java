@@ -405,7 +405,7 @@ public final class MainActivity extends Activity {
         headLp.leftMargin = theme.dp(10);
         statusHeaderRow.addView(statusHeadline, headLp);
 
-        TextView metaText = UiKit.text(this, "离线 · v1.3.1", UiTheme.SP_CAPTION, theme.textSecondary, false, true);
+        TextView metaText = UiKit.text(this, "离线 · v1.4.0", UiTheme.SP_CAPTION, theme.textSecondary, false, true);
         statusHeaderRow.addView(metaText);
         statusPanel.addView(statusHeaderRow);
 
@@ -478,7 +478,7 @@ public final class MainActivity extends Activity {
                 this,
                 theme,
                 "通知栏常驻开关",
-                "左滑通知栏秒切暂停、对照与采集，无需切回助手",
+                "通知栏大按钮一键暂停/恢复与采集，无需切回助手",
                 notifControlSwitch));
         quickPanel.addView(UiKit.hairline(this, theme, 18));
         quickPanel.addView(UiKit.settingActionRow(

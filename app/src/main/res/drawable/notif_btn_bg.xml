@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知按钮：浅色强调底（运行中/采集关闭等常规状态），使用系统动态色自动适配深浅色。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@android:color/system_accent1_100" />
+    <corners android:radius="22dp" />
+</shape>

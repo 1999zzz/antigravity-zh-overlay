@@ -36,8 +36,64 @@ public final class DictionaryEngineTest {
         testSafetyGuardrails(engine);
         testUnmatchedCollectorAndCompactEllipsized(engine);
         testJsonCodecRoundTripAndClipboardExtract(builtIn);
+        testForegroundPolicy();
+        testToggleDebouncer();
 
         System.out.println("全部单元测试通过！共完成 " + passed + " 项断言。");
+    }
+
+    // v1.4.0：切出 Antigravity 后自动隐藏贴片的前台判定。
+    private static void testForegroundPolicy() {
+        final String target = "com.google.android.apps.antigravity";
+        final String self = "io.antigravity.zhoverlay";
+        final long screen = 1000L * 2000L;
+        ForegroundPolicy.WindowSnapshot statusBar =
+                new ForegroundPolicy.WindowSnapshot(ForegroundPolicy.TYPE_SYSTEM, "com.android.systemui", 1000L * 80L);
+        ForegroundPolicy.WindowSnapshot overlay =
+                new ForegroundPolicy.WindowSnapshot(ForegroundPolicy.TYPE_ACCESSIBILITY_OVERLAY, self, screen);
+        ForegroundPolicy.WindowSnapshot ime =
+                new ForegroundPolicy.WindowSnapshot(ForegroundPolicy.TYPE_INPUT_METHOD, "com.ime", screen / 3);
+        ForegroundPolicy.WindowSnapshot targetApp =
+                new ForegroundPolicy.WindowSnapshot(ForegroundPolicy.TYPE_APPLICATION, target, screen);
+        ForegroundPolicy.WindowSnapshot launcher =
+                new ForegroundPolicy.WindowSnapshot(ForegroundPolicy.TYPE_APPLICATION, "com.android.launcher", screen);
+        ForegroundPolicy.WindowSnapshot nullRoot =
+                new ForegroundPolicy.WindowSnapshot(ForegroundPolicy.TYPE_APPLICATION, null, screen);
+        ForegroundPolicy.WindowSnapshot selfApp =
+                new ForegroundPolicy.WindowSnapshot(ForegroundPolicy.TYPE_APPLICATION, self, screen);
+        ForegroundPolicy.WindowSnapshot shade =
+                new ForegroundPolicy.WindowSnapshot(ForegroundPolicy.TYPE_SYSTEM, "com.android.systemui", screen);
+
+        assertEquals(ForegroundPolicy.Verdict.TARGET,
+                ForegroundPolicy.decide(List.of(overlay, statusBar, ime, targetApp), screen, target, self),
+                "Antigravity 位于顶层（含状态栏/输入法/覆盖层）");
+        assertEquals(ForegroundPolicy.Verdict.FOREIGN,
+                ForegroundPolicy.decide(List.of(statusBar, launcher, targetApp), screen, target, self),
+                "桌面压在 Antigravity 之上");
+        assertEquals(ForegroundPolicy.Verdict.FOREIGN,
+                ForegroundPolicy.decide(List.of(statusBar, nullRoot, targetApp), screen, target, self),
+                "顶层根节点不可读时视为外部应用");
+        assertEquals(ForegroundPolicy.Verdict.SELF,
+                ForegroundPolicy.decide(List.of(selfApp, targetApp), screen, target, self),
+                "本助手位于顶层");
+        assertEquals(ForegroundPolicy.Verdict.SHADE,
+                ForegroundPolicy.decide(List.of(shade, targetApp), screen, target, self),
+                "大面积通知栏遮挡");
+        assertEquals(ForegroundPolicy.Verdict.FOREIGN,
+                ForegroundPolicy.decide(List.of(statusBar), screen, target, self),
+                "没有任何应用窗口");
+        assertEquals(ForegroundPolicy.Verdict.FOREIGN,
+                ForegroundPolicy.decide(null, screen, target, self),
+                "窗口列表为空");
+    }
+
+    private static void testToggleDebouncer() {
+        ToggleDebouncer d = new ToggleDebouncer(500L);
+        assertTrue(d.tryAcquire("pause", 1000L), "首次点击生效");
+        assertTrue(!d.tryAcquire("pause", 1300L), "500ms 内重复点击被忽略");
+        assertTrue(d.tryAcquire("collect", 1300L), "不同按钮互不影响");
+        assertTrue(d.tryAcquire("pause", 1600L), "超过窗口期再次生效");
+        assertTrue(d.tryAcquire("pause", 100L), "时钟回退时放行");
     }
 
     private static void testBuiltInVolume(GlossaryData builtIn) {

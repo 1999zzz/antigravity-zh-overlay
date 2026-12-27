@@ -8,5 +8,9 @@
    - 保留 `OverlayApp` 与 `CrashDiagnostics` 零依赖捕获链路及 `showingCrashView` 生命周期早退保护；
    - 保留 `mipmap-anydpi-v26/ic_launcher.xml` 与 `mipmap-xxxhdpi/ic_launcher.png` 双层图标，新增矢量 XML 不使用 `@android:color/transparent` 或紧贴 `zM`；
    - `UiTheme.applySystemBarAppearance` 必须在 `setContentView` 后通过 `root.post(...)` 与 `peekDecorView()` 调用；`UiKit` 禁止静态初始化 `Typeface`。
-4. **GitHub 发布方式**：远端代理不支持 `uploads.github.com` 附件上传，统一将签名 APK 放入 `releases/` 随 `main` 推送，并用不带文件参数的 `gh release create` 发布 Release，正文置顶 raw 直链。
-5. **输出语言**：对话、说明、提交与新增代码注释默认使用简体中文，保留技术标识符原样。
+4. **前台感知与隐私不变量（v1.4.0 起）**：
+   - 无障碍配置不设 `packageNames` 以感知前台切换；非 `com.google.android.apps.antigravity` 的事件只允许读取包名，严禁遍历其他应用节点或读取其文字；
+   - 前台判定统一走 `core/ForegroundPolicy`（顶层应用窗口根节点为空视为外部应用），贴片可见期间保留 400ms 前台复检；
+   - `build.sh` 禁止自动生成密钥，签名后必须校验证书 SHA-256。
+5. **GitHub 发布方式**：远端代理不支持 `uploads.github.com` 附件上传，统一将签名 APK 放入 `releases/` 随 `main` 推送，并用不带文件参数的 `gh release create` 发布 Release，正文置顶 raw 直链。
+6. **输出语言**：对话、说明、提交与新增代码注释默认使用简体中文，保留技术标识符原样。
